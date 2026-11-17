@@ -164,7 +164,7 @@ static bool output_sp_address(const struct wally_psbt *psbt,
   *out = NULL;
   if (!sp_output_keys(&psbt->outputs[output_index], scan, spend))
     return true;
-  return sp_address_alloc(scan, spend, is_testnet, out);
+  return sp_address_alloc(scan, spend, sp_address_hrp(is_testnet), out);
 }
 
 bool psbt_review_collect(const struct wally_psbt *psbt, bool is_testnet,

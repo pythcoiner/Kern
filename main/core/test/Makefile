@@ -55,6 +55,11 @@ HOST_PBKDF2 = $(ROOT)/simulator/platform/esp_idf_stubs/pbkdf2_sim.c
 
 LIBWALLY = libwally.a
 
+# The BIP-377 codec: test_sp_keys decodes requests through it
+BIP377_DIR = $(ROOT)/components/bip377
+BIP377_INCS = -I$(BIP377_DIR)/include
+BIP377_SRCS = $(wildcard $(BIP377_DIR)/src/*.c)
+
 # Headers outside main/core that the tests compile, over-approximated: a full
 # rebuild takes seconds.
 COMMON_H = ../../utils/attributes.h $(shell find stubs $(SIM_STUBS_INC) -name '*.h') \
@@ -85,7 +90,8 @@ TARGET_PSB = test_purpose_binding
 SRCS_REG_MATCH = test_registry_match.c
 TARGET_REG_MATCH = test_registry_match
 REGISTRY_SRC = ../registry.c $(REGISTRY_H) ../descriptor_validator.h ../miniscript_policy.h \
-	../bip138_backup.h ../bip138_keys.h ../descriptor_checksum.h ../key.h ../../utils/secure_mem.h
+	../bip138_backup.h ../bip138_keys.h ../descriptor_checksum.h ../key.h ../../utils/secure_mem.h \
+	../silent_payments.h
 DESCRIPTOR_CHECKSUM_SRC = ../descriptor_checksum.c ../descriptor_checksum.h
 # Kern's libwally descriptor parse flags, linked by every test that parses.
 DESCRIPTOR_PARSE_SRC = ../descriptor_parse.c ../wallet.h
@@ -285,8 +291,8 @@ $(PSBT_KEY_OBJ): $(KEY_SRC) $(LIBWALLY)
 $(TARGET_PSBT_CLASSIFY): $(SRCS_PSBT_CLASSIFY) sp_fixture.h ../settings.h $(PSBT_SRC) ../psbt_gate.c ../psbt_gate.h $(SS_SRC) $(KEY_SRC) $(REGISTRY_SRC) $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) $(DESCRIPTOR_CHECKSUM_SRC) $(DESCRIPTOR_PARSE_SRC) $(SP_PSBT_SRC) $(LIBWALLY) $(PSBT_KEY_OBJ) $(CRYPTO_INIT_LIB)
 	$(CC) $(CFLAGS) $(KEF_INCS) -DPSBT_TESTING -Wl,--wrap=malloc -Wl,--wrap=wally_psbt_signing_cache_disable -Wl,--wrap=wally_descriptor_to_script -o $@ $(SRCS_PSBT_CLASSIFY) $(PSBT_KEY_OBJ) ../ss_whitelist.c ../registry.c $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) $(PSBT_C_SRCS) ../psbt_gate.c ../bip32_path.c ../script_templates.c ../descriptor_checksum.c ../descriptor_parse.c $(SP_PSBT_LINK) $(CRYPTO_INIT_LIB) $(LIBWALLY) -lmbedcrypto
 
-$(TARGET_PSBT_PARSE): $(SRCS_PSBT_PARSE) ../psbt_parse.c $(PSBT_H) $(KEY_SRC) $(SP_PSBT_SRC) $(LIBWALLY)
-	$(CC) $(CFLAGS) $(KEF_INCS) -o $@ $(SRCS_PSBT_PARSE) ../psbt_parse.c ../key.c ../bip32_path.c $(SP_PSBT_LINK) $(LIBWALLY) -lmbedcrypto
+$(TARGET_PSBT_PARSE): $(SRCS_PSBT_PARSE) ../psbt_parse.c $(PSBT_H) $(KEY_SRC) $(DESCRIPTOR_CHECKSUM_SRC) $(SP_PSBT_SRC) $(LIBWALLY)
+	$(CC) $(CFLAGS) $(KEF_INCS) -o $@ $(SRCS_PSBT_PARSE) ../psbt_parse.c ../key.c ../bip32_path.c ../descriptor_checksum.c $(SP_PSBT_LINK) $(LIBWALLY) -lmbedcrypto
 
 $(TARGET_MS_POLICY): $(SRCS_MS_POLICY) $(MS_POLICY_SRC) $(LIBWALLY)
 	$(CC) $(CFLAGS) $(TEST_INCS) -o $@ $(SRCS_MS_POLICY) ../miniscript_policy.c $(LIBWALLY) -lmbedcrypto
@@ -361,7 +367,7 @@ $(TARGET_BIP138_BACKUP): $(SRCS_BIP138_BACKUP) ../bip138_backup.c ../bip138_back
 		../bip138_backup.c ../bip138_keys.c ../bip138_crypto.c \
 		../crypto_utils.c ../entropy_pool.c stubs/esp_hw_stub.c $(HOST_PBKDF2) \
 		../wallet.c ../descriptor_parse.c ../key.c ../registry.c ../descriptor_validator.c ../descriptor_checksum.c ../bip32_path.c \
-		../script_templates.c ../ss_whitelist.c ../miniscript_policy.c \
+		../script_templates.c ../ss_whitelist.c ../miniscript_policy.c ../silent_payments.c \
 		$(BIP138_SRCS) $(LIBWALLY) -lmbedcrypto $(KEF_LIBS)
 
 $(TARGET_ADDRESS_MATCH): $(SRCS_ADDRESS_MATCH) $(ADDRESS_MATCH_SRC) $(SS_SRC) $(KEY_SRC) $(LIBWALLY)
@@ -401,8 +407,8 @@ $(TARGET_MULTISIG_SETUP): $(SRCS_MULTISIG_SETUP) $(MULTISIG_SETUP_SRC) $(LIBWALL
 $(TARGET_PSBT_REVIEW): $(SRCS_PSBT_REVIEW) $(PSBT_REVIEW_SRC) $(PSBT_SRC) $(SS_SRC) $(KEY_SRC) $(REGISTRY_SRC) $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) $(DESCRIPTOR_CHECKSUM_SRC) $(DESCRIPTOR_PARSE_SRC) $(SP_PSBT_SRC) $(CRYPTO_INIT_LIB) $(LIBWALLY)
 	$(CC) $(CFLAGS) $(KEF_INCS) -o $@ $(SRCS_PSBT_REVIEW) ../psbt_review.c $(PSBT_C_SRCS) ../key.c ../ss_whitelist.c ../registry.c $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) ../bip32_path.c ../script_templates.c ../descriptor_checksum.c ../descriptor_parse.c $(SP_PSBT_LINK) $(CRYPTO_INIT_LIB) $(LIBWALLY) -lmbedcrypto
 
-$(TARGET_PAYLOAD_CLASSIFY): $(SRCS_PAYLOAD_CLASSIFY) $(PAYLOAD_CLASSIFY_SRC) ../psbt_parse.c $(SP_PSBT_SRC) $(KEY_SRC) $(SCRIPT_TEMPLATE_SRC) $(LIBWALLY)
-	$(CC) $(CFLAGS) $(KEF_INCS) -o $@ $(SRCS_PAYLOAD_CLASSIFY) ../payload_classify.c ../psbt_parse.c ../sp_psbt.c ../silent_payments.c ../dleq.c ../message_sign.c ../key.c ../bip32_path.c ../script_templates.c ../../qr/seedqr.c ../../utils/text_file.c ../kef.c ../base43.c ../crypto_utils.c ../entropy_pool.c $(HOST_PBKDF2) $(DEFLATE_DIR)/deflate_codec.c stubs/esp_hw_stub.c $(LIBWALLY) $(KEF_LIBS)
+$(TARGET_PAYLOAD_CLASSIFY): $(SRCS_PAYLOAD_CLASSIFY) $(PAYLOAD_CLASSIFY_SRC) ../psbt_parse.c $(SP_PSBT_SRC) $(KEY_SRC) $(SCRIPT_TEMPLATE_SRC) $(DESCRIPTOR_CHECKSUM_SRC) $(LIBWALLY)
+	$(CC) $(CFLAGS) $(KEF_INCS) -o $@ $(SRCS_PAYLOAD_CLASSIFY) ../payload_classify.c ../psbt_parse.c ../sp_psbt.c ../silent_payments.c ../dleq.c ../descriptor_checksum.c ../message_sign.c ../key.c ../bip32_path.c ../script_templates.c ../../qr/seedqr.c ../../utils/text_file.c ../kef.c ../base43.c ../crypto_utils.c ../entropy_pool.c $(HOST_PBKDF2) $(DEFLATE_DIR)/deflate_codec.c stubs/esp_hw_stub.c $(LIBWALLY) $(KEF_LIBS)
 
 $(TARGET_SILENTPAYMENTS): $(SRCS_SILENTPAYMENTS) $(LIBWALLY)
 	$(CC) $(CFLAGS) $(TEST_INCS) -o $@ $(SRCS_SILENTPAYMENTS) $(LIBWALLY) -lmbedcrypto
@@ -410,11 +416,11 @@ $(TARGET_SILENTPAYMENTS): $(SRCS_SILENTPAYMENTS) $(LIBWALLY)
 $(TARGET_DLEQ): $(SRCS_DLEQ) $(DLEQ_SRC) $(LIBWALLY)
 	$(CC) $(CFLAGS) $(TEST_INCS) -o $@ $(SRCS_DLEQ) ../dleq.c $(LIBWALLY) -lmbedcrypto
 
-$(TARGET_SP_KEYS): $(SRCS_SP_KEYS) $(SP_SRC) $(KEY_SRC) $(LIBWALLY)
-	$(CC) $(CFLAGS) $(TEST_INCS) -o $@ $(SRCS_SP_KEYS) ../silent_payments.c ../key.c ../bip32_path.c $(LIBWALLY) -lmbedcrypto
+$(TARGET_SP_KEYS): $(SRCS_SP_KEYS) $(SP_SRC) $(KEY_SRC) $(DESCRIPTOR_CHECKSUM_SRC) $(LIBWALLY) $(BIP377_SRCS)
+	$(CC) $(CFLAGS) $(TEST_INCS) $(BIP377_INCS) -o $@ $(SRCS_SP_KEYS) ../silent_payments.c ../key.c ../bip32_path.c ../descriptor_checksum.c $(BIP377_SRCS) $(LIBWALLY) -lmbedcrypto
 
-$(TARGET_SP_PSBT): $(SRCS_SP_PSBT) sp_fixture.h bip375_fixture.h $(SP_PSBT_SRC) ../psbt_parse.c $(KEY_SRC) $(LIBWALLY)
-	$(CC) $(CFLAGS) $(KEF_INCS) -o $@ $(SRCS_SP_PSBT) ../psbt_parse.c ../key.c ../bip32_path.c $(SP_PSBT_LINK) $(LIBWALLY) -lmbedcrypto
+$(TARGET_SP_PSBT): $(SRCS_SP_PSBT) sp_fixture.h bip375_fixture.h $(SP_PSBT_SRC) ../psbt_parse.c $(KEY_SRC) $(DESCRIPTOR_CHECKSUM_SRC) $(LIBWALLY)
+	$(CC) $(CFLAGS) $(KEF_INCS) -o $@ $(SRCS_SP_PSBT) ../psbt_parse.c ../key.c ../bip32_path.c ../descriptor_checksum.c $(SP_PSBT_LINK) $(LIBWALLY) -lmbedcrypto
 
 # Fuzz targets for the glue around libwally that handles untrusted QR and SD
 # payloads (`just fuzz`). gcc builds link fuzz/fuzz_driver.c, a coverage-blind
