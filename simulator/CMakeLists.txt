@@ -185,6 +185,7 @@ set(APP_CORE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_sign.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_gate.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/musig_psbt.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/nonce_cache.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_parse.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_review.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/ss_whitelist.c
@@ -399,6 +400,24 @@ target_link_libraries(lvgl PUBLIC
     ${SDL2_LIBRARIES}
 )
 
+# --- kern-bip-nonces-cache: the firmware's Rust staticlib, built for the host.
+# The MuSig2 signer reaches its nonce cache sessions through it. ---
+set(KERN_BNC_TARGET_DIR ${CMAKE_CURRENT_BINARY_DIR}/kern_bip_nonces_cache)
+set(KERN_BNC_LIB ${KERN_BNC_TARGET_DIR}/release/${CMAKE_STATIC_LIBRARY_PREFIX}kern_bip_nonces_cache${CMAKE_STATIC_LIBRARY_SUFFIX})
+find_program(CARGO_EXECUTABLE cargo REQUIRED)
+# Always runs: cargo tracks the crate sources and only relinks on a change
+add_custom_target(kern_bip_nonces_cache_rust
+    COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${KERN_BNC_TARGET_DIR}
+            ${CARGO_EXECUTABLE} build --release
+            --manifest-path ${CMAKE_CURRENT_SOURCE_DIR}/../components/bip_nonces_cache/Cargo.toml
+    BYPRODUCTS ${KERN_BNC_LIB}
+    COMMENT "Building kern-bip-nonces-cache for the host"
+    VERBATIM
+)
+add_library(kern_bip_nonces_cache STATIC IMPORTED GLOBAL)
+set_target_properties(kern_bip_nonces_cache PROPERTIES IMPORTED_LOCATION ${KERN_BNC_LIB})
+add_dependencies(kern_bip_nonces_cache kern_bip_nonces_cache_rust)
+
 add_executable(kern_simulator
     ${SIM_SOURCES}
     ${STUB_SOURCES}
@@ -441,6 +460,8 @@ target_include_directories(kern_simulator PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../components/k_quirc/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../components/cUR/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../components/video
+    # kern-bip-nonces-cache C header: the bip_nonces_cache submodule
+    ${CMAKE_CURRENT_SOURCE_DIR}/../components/bip_nonces_cache/upstream/bip-nonces-cache-ll/include
     # LVGL
     ${LVGL_DIR}
     ${LVGL_DIR}/src
@@ -500,6 +521,8 @@ target_link_libraries(kern_simulator PRIVATE
     Threads::Threads
     m
     wally
+    kern_bip_nonces_cache
+    ${CMAKE_DL_LIBS}
     ${MBEDTLS_LIB}
     ${MBEDCRYPTO_LIB}
     ${MBEDX509_LIB}

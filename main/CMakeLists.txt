@@ -16,7 +16,7 @@ idf_component_register(
                   libwally-core cUR sd_card bbqr deflate_codec video spiffs
                   nvs_flash efuse esp_hw_support esp_app_format mbedtls bip138 bip377
                   esp_driver_ppa app_update bootloader_support secure_memory bsp_common
-                  bus_timeout spi_flash
+                  bus_timeout spi_flash bip_nonces_cache
 )
 
 # Ignoring a warn_unused_result return is a build error, not a warning. The
