@@ -1,6 +1,7 @@
 #include "bip32_path.h"
 #include "key.h"
 #include "psbt.h"
+#include "sp_psbt.h"
 #include <esp_log.h>
 #include <stdlib.h>
 #include <string.h>
@@ -350,6 +351,16 @@ size_t psbt_sign(struct wally_psbt *psbt, bool is_testnet,
     if (plan[i].denied)
       continue;
 
+    /* A silent payment input signs with its tweaked key (sp_psbt.c) */
+    if (ownership.claim.kind == CLAIM_SILENT_PAYMENT) {
+      plan[i].attempted = true;
+      if (sp_psbt_sign_input(psbt, i, is_testnet))
+        signatures_added++;
+      else
+        ESP_LOGE(TAG, "Failed to sign silent payment input %zu", i);
+      continue;
+    }
+
     signing_path_t paths[REGISTRY_MAX_OWN_KEYS];
     size_t num_paths = input_signing_paths(&ownership, paths);
     if (!num_paths)
@@ -357,8 +368,7 @@ size_t psbt_sign(struct wally_psbt *psbt, bool is_testnet,
 
     struct ext_key *keys[REGISTRY_MAX_OWN_KEYS] = {0};
     for (size_t p = 0; p < num_paths; p++) {
-      if (!key_get_derived_key_components(paths[p].path, paths[p].len,
-                                          &keys[p])) {
+      if (!key_get_signing_key(paths[p].path, paths[p].len, &keys[p])) {
         ESP_LOGE(TAG, "Failed to derive key %zu for input %zu", p, i);
         continue;
       }
@@ -457,14 +467,13 @@ static bool input_has_key_hash(const struct wally_psbt_input *in) {
  * beside a key hash, where a finalizer finds the public key it stands for.
  * The transaction stays in the version the PSBT came in: a v2 PSBT carries it
  * in its inputs and outputs, sequences and required locktimes included, and
- * its tx-modifiable flags as the signer rules left them. Nothing is
- * allocated, so nothing can fail. */
-void psbt_trim(struct wally_psbt *psbt) {
+ * its tx-modifiable flags as the signer rules left them. A silent payment
+ * PSBT keeps its BIP375 fields among the unknown ones (sp_psbt.c). */
+bool psbt_trim(struct wally_psbt *psbt) {
   if (!psbt)
-    return;
+    return false;
 
   wally_map_clear(&psbt->global_xpubs);
-  wally_map_clear(&psbt->unknowns);
 
   for (size_t i = 0; i < psbt->num_inputs; i++) {
     struct wally_psbt_input *in = &psbt->inputs[i];
@@ -478,7 +487,6 @@ void psbt_trim(struct wally_psbt *psbt) {
       wally_map_clear(&in->taproot_leaf_hashes);
       wally_map_clear(&in->taproot_leaf_paths);
     }
-    wally_map_clear(&in->unknowns);
   }
 
   for (size_t i = 0; i < psbt->num_outputs; i++) {
@@ -490,6 +498,6 @@ void psbt_trim(struct wally_psbt *psbt) {
     wally_map_clear(&out->taproot_leaf_hashes);
     wally_map_clear(&out->taproot_leaf_paths);
     wally_map_clear(&out->taproot_tree);
-    wally_map_clear(&out->unknowns);
   }
+  return sp_psbt_trim_unknowns(psbt);
 }

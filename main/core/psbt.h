@@ -13,13 +13,18 @@
 /* Parse a serialized PSBT, requiring the parse to consume the whole payload so
  * a valid prefix followed by trailing bytes is rejected rather than silently
  * truncated. Trailing whitespace is container padding, not payload: a PSBT
- * ends on its 0x00 separator, so it is trimmed before the strict parse. */
+ * ends on its 0x00 separator, so it is trimmed before the strict parse.
+ * A BIP375 PSBT whose silent payment outputs still lack their scripts parses
+ * loosely; sp_psbt_complete derives them and runs the strict checks again. */
 KERN_WARN_UNUSED_RESULT bool psbt_parse_payload(const uint8_t *data, size_t len,
                                                 struct wally_psbt **psbt_out);
 
 typedef enum {
   CLAIM_WHITELIST,
   CLAIM_REGISTRY,
+  /* our silent payment input, or our silent payment change or self-transfer
+   * output */
+  CLAIM_SILENT_PAYMENT,
 } claim_kind_t;
 
 typedef struct {
@@ -38,6 +43,9 @@ typedef struct {
       uint32_t multi_index;
       uint32_t child_num;
     } registry;
+    struct {
+      bool is_change;
+    } silent_payment;
   };
   uint32_t derived_path[MAX_KEYPATH_TOTAL_DEPTH];
   size_t derived_path_len;
@@ -79,8 +87,9 @@ input_ownership_t psbt_classify_input(const struct wally_psbt *psbt, size_t i,
 output_ownership_t psbt_classify_output(const struct wally_psbt *psbt, size_t i,
                                         bool is_testnet);
 
-// True when two claims name the same wallet: one registered descriptor, or one
-// single-sig purpose, coin and account. Chain and index may differ.
+// True when two claims name the same wallet: one registered descriptor, the
+// silent payment account, or one single-sig purpose, coin and account. Chain
+// and index may differ.
 KERN_WARN_UNUSED_RESULT bool psbt_claims_share_policy(const claim_t *a,
                                                       const claim_t *b);
 
@@ -290,11 +299,12 @@ KERN_WARN_UNUSED_RESULT size_t psbt_sign(struct wally_psbt *psbt,
                                          psbt_sign_result_t *result);
 
 // Trim a signed PSBT in place to the transaction, its signatures and what
-// finalizing it takes, in the version it came in. It cannot fail.
+// finalizing it takes, in the version it came in. A silent payment PSBT keeps
+// its BIP375 fields, which can fail to be written back.
 // Previous transactions are left out wherever a witness_utxo describes the
 // output spent, though they are most of a PSBT's size: they prove the amounts
 // to the signer, and the coordinator that merges this reply still holds the
 // ones it sent.
-void psbt_trim(struct wally_psbt *psbt);
+KERN_WARN_UNUSED_RESULT bool psbt_trim(struct wally_psbt *psbt);
 
 #endif // PSBT_H

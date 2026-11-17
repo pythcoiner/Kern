@@ -7,7 +7,7 @@
 #include "../utils/secure_mem.h"
 #include "../utils/text_file.h"
 #include "kef.h"
-#include "kern_wally.h"
+#include "psbt.h"
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -16,6 +16,19 @@
 
 bool payload_is_bluewallet_descriptor(const char *data) {
   return data != NULL && strstr(data, "Policy:") != NULL;
+}
+
+// Decoded and parsed as a binary payload, so it gets the same checks
+static bool psbt_from_base64(const char *base64, struct wally_psbt **out) {
+  size_t max_len = 0, len = 0;
+  unsigned char *bytes = NULL;
+  bool parsed =
+      wally_base64_get_maximum_length(base64, 0, &max_len) == WALLY_OK &&
+      (bytes = malloc(max_len)) != NULL &&
+      wally_base64_to_bytes(base64, 0, bytes, max_len, &len) == WALLY_OK &&
+      psbt_parse_payload(bytes, len, out);
+  free(bytes);
+  return parsed;
 }
 
 bool payload_looks_like_psbt(const uint8_t *data, size_t len) {
@@ -103,7 +116,7 @@ void payload_classify_text(const char *data, size_t len,
     }
 
     /* 2. PSBT (base64) */
-    if (kern_psbt_from_base64(data, 0, &out->psbt) == WALLY_OK) {
+    if (psbt_from_base64(data, &out->psbt)) {
       out->kind = PAYLOAD_KIND_PSBT;
       out->psbt_is_base64 = true;
       return;
