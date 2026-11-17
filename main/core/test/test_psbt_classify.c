@@ -4898,6 +4898,69 @@ static void test_psbt_sign_taptree_leaf_after_key_path(void) {
     PASS();
 }
 
+/* A derivation path derives exactly one key, so two entries claiming the same
+ * path name two different keys for one private key. Signing either would be
+ * choosing on an attacker's behalf. */
+static void test_psbt_sign_taptree_duplicate_path_refused(void) {
+  TEST("psbt_sign: two keys on one derivation path signs nothing");
+
+  struct wally_psbt *psbt = make_taptree_psbt(false);
+  if (!psbt) {
+    FAIL("make_taptree_psbt");
+    return;
+  }
+
+  struct ext_key *other = NULL;
+  if (!key_get_derived_key("m/84'/0'/0'/0/1", &other)) {
+    wally_psbt_free(psbt);
+    FAIL("key derivation failed");
+    return;
+  }
+
+  /* A third key on the leaf key's exact path. */
+  const uint8_t kp_leaf[] = {
+      0x00, 0x00, 0x00, 0x00, 0x54, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x80,
+      0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  };
+  unsigned char leaf_hash[32];
+  memcpy(leaf_hash, psbt->inputs[0].taproot_leaf_hashes.items[1].value,
+         sizeof(leaf_hash));
+  bool added = add_taproot_key(psbt, other->pub_key + 1, kp_leaf,
+                               sizeof(kp_leaf), leaf_hash, sizeof(leaf_hash));
+  bip32_key_free(other);
+  if (!added) {
+    wally_psbt_free(psbt);
+    FAIL("could not add the colliding keypath");
+    return;
+  }
+
+  registry_clear();
+  if (!registry_add_from_string("tt", DESC_TAPTREE, STORAGE_FLASH, false)) {
+    wally_psbt_free(psbt);
+    FAIL("registry_add_from_string");
+    return;
+  }
+
+  psbt_sign_policy_t policy = {0};
+  psbt_sign_result_t res;
+  size_t signed_count = psbt_sign(psbt, false, policy, &res);
+
+  size_t key_sig_len = 0;
+  wally_psbt_get_input_taproot_signature_len(psbt, 0, &key_sig_len);
+  size_t leaf_sigs = psbt->inputs[0].taproot_leaf_signatures.num_items;
+  wally_psbt_free(psbt);
+  registry_clear();
+
+  if (signed_count != 0)
+    FAIL("signing reported success");
+  else if (key_sig_len || leaf_sigs)
+    FAIL("a signature was written despite the refusal");
+  else if (res.signed_ok != 0 || res.attempted != 0)
+    FAIL("refused input was tallied as attempted");
+  else
+    PASS();
+}
+
 /* The signing gate is only real if it survives libwally signing the whole
  * PSBT at once. Input 1 here is a second UTXO at an address we own, labelled
  * with someone else's fingerprint so it classifies EXTERNAL; its keypath still
@@ -5689,6 +5752,7 @@ int main(void) {
   test_psbt_sign_taptree_signs_every_listed_key();
   test_psbt_sign_taptree_order_independent();
   test_psbt_sign_taptree_leaf_after_key_path();
+  test_psbt_sign_taptree_duplicate_path_refused();
   test_psbt_sign_denied_input_keeps_no_signature();
   test_psbt_classify_registry_wsh_owned();
   test_psbt_classify_registry_wsh_tampered_witness();
