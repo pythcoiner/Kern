@@ -15,9 +15,17 @@
 
 static const char *TAG = "key";
 
+/* HMAC key of the SHRINCS root, and the prefixes of the data of a child and
+ * of a key generation seed (deterministic SHRINCS keys BIP) */
+#define KEY_SHRINCS_ROOT_KEY "Bitcoin SHRINCS seed"
+#define KEY_SHRINCS_CHILD_PREFIX 0x00
+#define KEY_SHRINCS_KEYGEN_PREFIX 0x01
+#define KEY_SHRINCS_K_LEN 32
+
 static struct ext_key *master_key = NULL;
 static unsigned char fingerprint[BIP32_KEY_FINGERPRINT_LEN];
 static char *stored_mnemonic = NULL;
+static unsigned char *shrincs_root = NULL;
 static bool key_loaded = false;
 
 static void fingerprint_to_hex(const unsigned char *fp, char *hex_out) {
@@ -79,6 +87,16 @@ bool key_load_from_mnemonic(const char *mnemonic, const char *passphrase,
     return false;
   }
 
+  shrincs_root = kern_secret_alloc(KEY_SHRINCS_NODE_LEN);
+  if (!shrincs_root || !key_shrincs_root(seed, sizeof(seed), shrincs_root)) {
+    SECURE_FREE_BUFFER(shrincs_root, KEY_SHRINCS_NODE_LEN);
+    SECURE_FREE_STRING(stored_mnemonic);
+    bip32_key_free(master_key);
+    master_key = NULL;
+    secure_memzero(seed, sizeof(seed));
+    return false;
+  }
+
   secure_memzero(seed, sizeof(seed));
   key_loaded = true;
 
@@ -91,6 +109,7 @@ void key_unload(void) {
     master_key = NULL;
   }
   SECURE_FREE_STRING(stored_mnemonic);
+  SECURE_FREE_BUFFER(shrincs_root, KEY_SHRINCS_NODE_LEN);
   secure_memzero(fingerprint, sizeof(fingerprint));
   key_loaded = false;
 }
@@ -425,4 +444,84 @@ bool key_get_bip85_mnemonic(uint32_t num_words, uint32_t index,
   if (!key_loaded || !master_key)
     return false;
   return key_bip85_mnemonic(master_key, num_words, index, mnemonic_out);
+}
+
+bool key_shrincs_root(const unsigned char *bip39_seed, size_t bip39_seed_len,
+                      unsigned char root_out[KEY_SHRINCS_NODE_LEN]) {
+  return bip39_seed && root_out &&
+         wally_hmac_sha512((const unsigned char *)KEY_SHRINCS_ROOT_KEY,
+                           strlen(KEY_SHRINCS_ROOT_KEY), bip39_seed,
+                           bip39_seed_len, root_out,
+                           KEY_SHRINCS_NODE_LEN) == WALLY_OK;
+}
+
+/* HMAC-SHA512(c, 0x00 || k || ser32(index)), in place */
+static bool shrincs_child(unsigned char node[KEY_SHRINCS_NODE_LEN],
+                          uint32_t index) {
+  unsigned char data[1 + KEY_SHRINCS_K_LEN + 4];
+  unsigned char child[KEY_SHRINCS_NODE_LEN];
+  data[0] = KEY_SHRINCS_CHILD_PREFIX;
+  memcpy(data + 1, node, KEY_SHRINCS_K_LEN);
+  for (int i = 0; i < 4; i++)
+    data[1 + KEY_SHRINCS_K_LEN + i] = (unsigned char)(index >> (24 - 8 * i));
+  bool ok = wally_hmac_sha512(node + KEY_SHRINCS_K_LEN, KEY_SHRINCS_K_LEN, data,
+                              sizeof(data), child, sizeof(child)) == WALLY_OK;
+  if (ok)
+    memcpy(node, child, sizeof(child));
+  secure_memzero(data, sizeof(data));
+  secure_memzero(child, sizeof(child));
+  return ok;
+}
+
+bool key_shrincs_node(const unsigned char root[KEY_SHRINCS_NODE_LEN],
+                      const uint32_t *path, size_t path_depth,
+                      unsigned char node_out[KEY_SHRINCS_NODE_LEN]) {
+  if (!root || (!path && path_depth > 0) || !node_out)
+    return false;
+  memcpy(node_out, root, KEY_SHRINCS_NODE_LEN);
+  for (size_t i = 0; i < path_depth; i++) {
+    if (!shrincs_child(node_out, path[i])) {
+      secure_memzero(node_out, KEY_SHRINCS_NODE_LEN);
+      return false;
+    }
+  }
+  return true;
+}
+
+bool key_shrincs_keygen_seed(const unsigned char node[KEY_SHRINCS_NODE_LEN],
+                             unsigned char seed_out[SHRINCS_SEED_LEN]) {
+  if (!node || !seed_out)
+    return false;
+  unsigned char data[1 + KEY_SHRINCS_K_LEN];
+  unsigned char out[HMAC_SHA512_LEN];
+  data[0] = KEY_SHRINCS_KEYGEN_PREFIX;
+  memcpy(data + 1, node, KEY_SHRINCS_K_LEN);
+  bool ok = wally_hmac_sha512(node + KEY_SHRINCS_K_LEN, KEY_SHRINCS_K_LEN, data,
+                              sizeof(data), out, sizeof(out)) == WALLY_OK;
+  if (ok)
+    memcpy(seed_out, out, SHRINCS_SEED_LEN);
+  secure_memzero(data, sizeof(data));
+  secure_memzero(out, sizeof(out));
+  return ok;
+}
+
+bool key_get_shrincs_seed(const uint32_t *path, size_t path_depth,
+                          unsigned char seed_out[SHRINCS_SEED_LEN]) {
+  if (!key_loaded)
+    return false;
+  unsigned char node[KEY_SHRINCS_NODE_LEN];
+  bool ok = key_shrincs_node(shrincs_root, path, path_depth, node) &&
+            key_shrincs_keygen_seed(node, seed_out);
+  secure_memzero(node, sizeof(node));
+  return ok;
+}
+
+bool key_get_shrincs_public_key(const uint32_t *path, size_t path_depth,
+                                unsigned char pubkey_out[SHRINCS_PUBKEY_LEN]) {
+  unsigned char seed[SHRINCS_SEED_LEN];
+  if (!pubkey_out || !key_get_shrincs_seed(path, path_depth, seed))
+    return false;
+  shrincs_keygen(seed, pubkey_out);
+  secure_memzero(seed, sizeof(seed));
+  return true;
 }

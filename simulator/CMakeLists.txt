@@ -374,6 +374,7 @@ file(GLOB KQUIRC_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../components/k_quirc/src/*
 file(GLOB_RECURSE CUR_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../components/cUR/src/*.c)
 file(GLOB BIP138_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../components/bip138/src/*.c)
 file(GLOB BIP377_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../components/bip377/src/*.c)
+file(GLOB SHRINCS_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../components/shrincs/src/*.c)
 
 add_library(lvgl STATIC
     ${LVGL_SOURCES}
@@ -432,6 +433,7 @@ add_executable(kern_simulator
     ${CUR_SOURCES}
     ${BIP138_SOURCES}
     ${BIP377_SOURCES}
+    ${SHRINCS_SOURCES}
 )
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../main/core/sb_digests.cmake)
@@ -455,6 +457,7 @@ target_include_directories(kern_simulator PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../components/bbqr/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../components/bip138/include
     ${CMAKE_CURRENT_SOURCE_DIR}/../components/bip377/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../components/shrincs/include
     ${CMAKE_CURRENT_SOURCE_DIR}/../components/deflate_codec/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../components/k_quirc/include
     ${CMAKE_CURRENT_SOURCE_DIR}/../components/k_quirc/src

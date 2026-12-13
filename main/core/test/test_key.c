@@ -42,6 +42,8 @@ static bool deny_secret_allocation(void) {
   --fail_after;
   return false;
 }
+static void *last_secret_alloc;
+static size_t last_secret_alloc_size;
 void *__real_kern_secret_alloc(size_t size);
 void *__wrap_kern_secret_alloc(size_t size) {
   if (probe_other_thread) {
@@ -51,7 +53,10 @@ void *__wrap_kern_secret_alloc(size_t size) {
       abort();
     pthread_join(thread, NULL);
   }
-  return deny_secret_allocation() ? NULL : __real_kern_secret_alloc(size);
+  void *p = deny_secret_allocation() ? NULL : __real_kern_secret_alloc(size);
+  last_secret_alloc = p;
+  last_secret_alloc_size = size;
+  return p;
 }
 static bool track_duplicate, duplicate_wiped;
 static char *tracked_duplicate;
@@ -134,6 +139,11 @@ static void test_unloaded(void) {
             !key_get_derived_key("m/0", &k) &&
             !key_get_derived_key_components(NULL, 0, &k) &&
             !key_set_network(true));
+  unsigned char shrincs_seed[SHRINCS_SEED_LEN];
+  unsigned char shrincs_pubkey[SHRINCS_PUBKEY_LEN];
+  check("SHRINCS keys refused when unloaded",
+        !key_get_shrincs_seed(NULL, 0, shrincs_seed) &&
+            !key_get_shrincs_public_key(NULL, 0, shrincs_pubkey));
   key_unload();
   check("unload when unloaded is harmless", !key_is_loaded());
 }
@@ -462,7 +472,7 @@ static void test_unload(void) {
 }
 
 static void test_internal_memory_exhaustion(void) {
-  for (int n = 0; n < 3; ++n) {
+  for (int n = 0; n < 4; ++n) {
     fail_after = n;
     check("load fails closed at each secret allocation",
           !key_load_from_mnemonic(TEST_MNEMONIC, "", false) &&
@@ -565,6 +575,176 @@ static void test_bip85_vectors(void) {
   check("BIP-85 refuses a word count BIP39 lacks",
         !key_bip85_mnemonic(master, 13, 0, &mnemonic) && !mnemonic);
   bip32_key_free(master);
+}
+
+/* The deterministic SHRINCS keys BIP vectors, for the BIP-39 seed of
+ * TEST_MNEMONIC with an empty passphrase. The BIP gives no public key: these
+ * are bdk_shrincs 0.1.0's for each seed. */
+#define H BIP32_INITIAL_HARDENED_CHILD
+static const char *SHRINCS_BIP39_SEED =
+    "5eb00bbddcf069084889a8ab9155568165f5c453ccb85e70811aaed6f6da5fc19a5ac40b"
+    "389cd370d086206dec8aa6c43daea6690f20ad3d8d48b2d2ce9e38e4";
+static const struct {
+  const char *name;
+  uint32_t path[6];
+  size_t depth;
+  const char *k;
+  const char *c;
+  const char *seed;
+  const char *pubkey;
+} SHRINCS_VECTORS[] = {
+    {"m",
+     {0},
+     0,
+     "de83f352512e7070f8d705021cd7d472796321a5164822cf0ddb0b2c1fd43a0f",
+     "9b70ccf0e650efbedf0573c703b5a97bd2f21403c114b2e74ffd638a1591ada0",
+     "560d229f5a3a5095e7d44b72a032d7bd807e758f65e3e0b91d9df6f33530bd2ff284d4"
+     "7aa7621d0af5b7afd3e23265c9",
+     "f284d47aa7621d0af5b7afd3e23265c986fd3d1e7514557d588cd9ba7f5dff32664b68"
+     "dba4c374dac757ed4183c32369"},
+    {"m/87'/0'/0'/0/0/0",
+     {H | 87, H | 0, H | 0, 0, 0, 0},
+     6,
+     "a4dc95bdfed43115c9f8aee839a4e0d10d3e6c09bc5505c4544654f7dc32ee70",
+     "44ceda2c1cc9fe30bb4676e27e1144abfe09799d2885921273ac19f6de88c948",
+     "40e3fc1d801491d596e23106ac3f0577b236f4eebcc4c702b97eb5d0c75627cff851c3"
+     "8e72ea0ef4132d048ef5e4289a",
+     "f851c38e72ea0ef4132d048ef5e4289a3a79543291281ea3e9513126847dae39c3e7b6"
+     "4f6c142d5fcb6af28a889e50a1"},
+    {"m/87'/0'/0'/0/0/1",
+     {H | 87, H | 0, H | 0, 0, 0, 1},
+     6,
+     "a0c7b1b6f55328528a9cf24dc2074a248258b3a59f1fa052dda45f3ba05f29a6",
+     "cbeac66c216d96ae40e6b1432adbf095fe11e3f2ed75de4b88e0efb08fe0c89d",
+     "36e94e6a913db05ec51b0ba40b1f70762eb6c6966195f9e758d79ed07445e9f212e186"
+     "e6990fd1fa66930082159ad731",
+     "12e186e6990fd1fa66930082159ad7314fc9088e8f4c854b80c43221e5a7e6ac744daf"
+     "b242d9bc3921b53b6e34140c51"},
+    {"m/87'/0'/0'/0/1/0",
+     {H | 87, H | 0, H | 0, 0, 1, 0},
+     6,
+     "374a2e53f1a75a8026a70cb03f71562acc1ac58cd20d2f1fcbf97f19a92fefcd",
+     "f7539254d061b805cd58d00fe853973dbf4b9907c1b57d544706b1cf17d792b8",
+     "6bfd61afdc7b72867caeb6bda523f46db6019db6dc6f1fcd2e8c0804efed87c2abc30f"
+     "1f4a41a36bf411ea83ce998fd6",
+     "abc30f1f4a41a36bf411ea83ce998fd62d0ba1d2c3e11f21681cc800c6456f7a25a1d5"
+     "58cac71469413f25e932a98e4f"},
+    {"m/87'/0'/0'/7/0/0",
+     {H | 87, H | 0, H | 0, 7, 0, 0},
+     6,
+     "c2d987eaf86bc29a880a2e7de01931485591b685a9742c8be0bd07803b0b2b20",
+     "7d134edf9351cb3a8037171c81001bcc804075dae6cb039e244cf3a447f2e5b5",
+     "763f303fa13b12548228ba70603ac7eb506e7c0d9abefbae539d2decac5969a049faa6"
+     "5a1dcb33c54043dd8d6b0bc57e",
+     "49faa65a1dcb33c54043dd8d6b0bc57e59b7d8c6d633dafc834a2e90ee9cf84b95e544"
+     "277165da82ad9b798ab9d0f56e"},
+    {"m/87'/1'/0'/0/0/0",
+     {H | 87, H | 1, H | 0, 0, 0, 0},
+     6,
+     "cb386d7a9f17e971f4811e4f81b7a33783b204392a99635d6c0ee5e55913a8ba",
+     "c0ba79c5f70976f5b1f3fdb75c958604f703610db0fb76aeb5b00383cfe32484",
+     "baaca38b3a8942811e0b4f9cbb6a53d191367393ef34d8737f9a9242de5f38f9e3a78f"
+     "203efc077e41d9389e81cbdb48",
+     "e3a78f203efc077e41d9389e81cbdb48d791b61fba7f0db4c9ee613ef4fa82a650871d"
+     "222a184bc2d458e5006430a13c"},
+    {"m/87'/0'/0'/0'/0'/0'",
+     {H | 87, H | 0, H | 0, H | 0, H | 0, H | 0},
+     6,
+     "48e9c98b735ba36b9c30fcfd5c91dff1bf481991fc59083870fcc83fab5fb8bb",
+     "5216c0f6215ff683712e6e723a19219e79daa9702ca743492be0b801f05dc1a8",
+     "bd56a331f49586b9db6ee0eb9a5838d76aba00ef9058e214651b2e6cd8ca1d954e744c"
+     "3f2f027bce93fae6281d80a4c0",
+     "4e744c3f2f027bce93fae6281d80a4c0015eb4d9aff5340e062c761621bb1d7d739808"
+     "25219eed7a5937624cb5342548"},
+};
+#undef H
+#define SHRINCS_VECTOR_COUNT                                                   \
+  (sizeof(SHRINCS_VECTORS) / sizeof(SHRINCS_VECTORS[0]))
+
+static bool hex_is(const unsigned char *bytes, size_t len, const char *hex) {
+  unsigned char want[KEY_SHRINCS_NODE_LEN];
+  size_t written = 0;
+  return len <= sizeof(want) &&
+         wally_hex_to_bytes(hex, want, sizeof(want), &written) == WALLY_OK &&
+         written == len && memcmp(bytes, want, len) == 0;
+}
+
+/* k then c of the node of vector `i` */
+static bool node_is(const unsigned char node[KEY_SHRINCS_NODE_LEN], size_t i) {
+  return hex_is(node, 32, SHRINCS_VECTORS[i].k) &&
+         hex_is(node + 32, 32, SHRINCS_VECTORS[i].c);
+}
+
+static void test_shrincs_derivation(void) {
+  unsigned char bip39_seed[BIP39_SEED_LEN_512];
+  unsigned char root[KEY_SHRINCS_NODE_LEN];
+  unsigned char node[KEY_SHRINCS_NODE_LEN];
+  unsigned char seed[SHRINCS_SEED_LEN];
+  size_t written = 0;
+  check("SHRINCS BIP-39 seed of the test mnemonic",
+        wally_hex_to_bytes(SHRINCS_BIP39_SEED, bip39_seed, sizeof(bip39_seed),
+                           &written) == WALLY_OK &&
+            written == sizeof(bip39_seed));
+  check("SHRINCS root node",
+        key_shrincs_root(bip39_seed, sizeof(bip39_seed), root) &&
+            node_is(root, 0));
+  for (size_t i = 0; i < SHRINCS_VECTOR_COUNT; i++) {
+    char name[80];
+    snprintf(name, sizeof(name), "SHRINCS node and seed at %s",
+             SHRINCS_VECTORS[i].name);
+    check(name, key_shrincs_node(root, SHRINCS_VECTORS[i].path,
+                                 SHRINCS_VECTORS[i].depth, node) &&
+                    node_is(node, i) && key_shrincs_keygen_seed(node, seed) &&
+                    hex_is(seed, sizeof(seed), SHRINCS_VECTORS[i].seed));
+  }
+  check("SHRINCS node refuses a NULL path with a depth",
+        !key_shrincs_node(root, NULL, 1, node));
+}
+
+static void test_shrincs_loaded_keys(void) {
+  unsigned char seed[SHRINCS_SEED_LEN];
+  unsigned char pubkey[SHRINCS_PUBKEY_LEN];
+  check("SHRINCS: test mnemonic loads",
+        key_load_from_mnemonic(TEST_MNEMONIC, "", false));
+  for (size_t i = 0; i < SHRINCS_VECTOR_COUNT; i++) {
+    char name[80];
+    snprintf(name, sizeof(name), "loaded SHRINCS seed and public key at %s",
+             SHRINCS_VECTORS[i].name);
+    check(name,
+          key_get_shrincs_seed(SHRINCS_VECTORS[i].path,
+                               SHRINCS_VECTORS[i].depth, seed) &&
+              hex_is(seed, sizeof(seed), SHRINCS_VECTORS[i].seed) &&
+              key_get_shrincs_public_key(SHRINCS_VECTORS[i].path,
+                                         SHRINCS_VECTORS[i].depth, pubkey) &&
+              hex_is(pubkey, sizeof(pubkey), SHRINCS_VECTORS[i].pubkey));
+  }
+  check("loaded SHRINCS seed refuses a NULL path with a depth",
+        !key_get_shrincs_seed(NULL, 1, seed));
+  check("SHRINCS seed with a passphrase differs",
+        key_load_from_mnemonic(TEST_MNEMONIC, "TREZOR", false) &&
+            key_get_shrincs_seed(NULL, 0, seed) &&
+            !hex_is(seed, sizeof(seed), SHRINCS_VECTORS[0].seed));
+  key_unload();
+}
+
+/* The SHRINCS root is the last secret block a load allocates; unload must
+ * wipe it before freeing it. */
+static void test_shrincs_root_wiped_on_unload(void) {
+  unsigned char root[KEY_SHRINCS_NODE_LEN];
+  check("SHRINCS: test mnemonic loads",
+        key_load_from_mnemonic(TEST_MNEMONIC, "", false));
+  memcpy(root, last_secret_alloc, sizeof(root));
+  check("the last secret block of a load holds the SHRINCS root",
+        last_secret_alloc_size == KEY_SHRINCS_NODE_LEN && node_is(root, 0));
+  tracked_duplicate = last_secret_alloc;
+  tracked_size = KEY_SHRINCS_NODE_LEN;
+  duplicate_wiped = false;
+  key_unload();
+  check("unload wipes the SHRINCS root", duplicate_wiped && !tracked_duplicate);
+  unsigned char seed[SHRINCS_SEED_LEN];
+  check("SHRINCS seed refused after unload",
+        !key_get_shrincs_seed(NULL, 0, seed));
+  secure_memzero(root, sizeof(root));
 }
 
 static void other_free(void *p) { free(p); }
@@ -684,6 +864,9 @@ int main(void) {
   test_free_fn_change_fails_closed();
   test_registered_bip39_pbkdf2();
   test_bip85_vectors();
+  test_shrincs_derivation();
+  test_shrincs_loaded_keys();
+  test_shrincs_root_wiped_on_unload();
   printf("\nResults: %d passed, %d failed\n", tests_run - tests_failed,
          tests_failed);
   return tests_failed == 0 ? 0 : 1;

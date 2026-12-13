@@ -2,12 +2,15 @@
 #define KEY_H
 
 #include "../utils/attributes.h"
+#include "shrincs.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <wally_bip32.h>
 
 #define KEY_MAX_DERIVATION_DEPTH 10
+/* A SHRINCS derivation node: its key k, then its chain code c */
+#define KEY_SHRINCS_NODE_LEN 64
 
 KERN_WARN_UNUSED_RESULT bool key_is_loaded(void);
 /* Owned mnemonic/private-key allocations require internal RAM on firmware.
@@ -80,5 +83,34 @@ KERN_WARN_UNUSED_RESULT bool key_bip85_mnemonic(const struct ext_key *master,
 /* Same, for the loaded key. */
 KERN_WARN_UNUSED_RESULT bool
 key_get_bip85_mnemonic(uint32_t num_words, uint32_t index, char **mnemonic_out);
+
+/* SHRINCS keys of the deterministic SHRINCS keys BIP (bip-shrincs-keys.md at
+ * d262abd, hashcover branch of pythcoiner's bips), derived from the BIP-39
+ * seed by HMAC-SHA512 only. */
+/* The root node of `bip39_seed`. SENSITIVE: wipe root_out. */
+KERN_WARN_UNUSED_RESULT bool
+key_shrincs_root(const unsigned char *bip39_seed, size_t bip39_seed_len,
+                 unsigned char root_out[KEY_SHRINCS_NODE_LEN]);
+/* The node at `path` under `root`. Every index derives the same way, hardened
+ * ones only differ in value. SENSITIVE: wipe node_out. */
+KERN_WARN_UNUSED_RESULT bool
+key_shrincs_node(const unsigned char root[KEY_SHRINCS_NODE_LEN],
+                 const uint32_t *path, size_t path_depth,
+                 unsigned char node_out[KEY_SHRINCS_NODE_LEN]);
+/* The SHRINCS key generation seed of `node`. SENSITIVE: wipe seed_out. */
+KERN_WARN_UNUSED_RESULT bool
+key_shrincs_keygen_seed(const unsigned char node[KEY_SHRINCS_NODE_LEN],
+                        unsigned char seed_out[SHRINCS_SEED_LEN]);
+/* The SHRINCS key generation seed at `path` of the loaded mnemonic.
+ * SENSITIVE: wipe seed_out. False when no mnemonic is loaded. */
+KERN_WARN_UNUSED_RESULT bool
+key_get_shrincs_seed(const uint32_t *path, size_t path_depth,
+                     unsigned char seed_out[SHRINCS_SEED_LEN]);
+/* The SHRINCS public key at `path` of the loaded mnemonic, on the unbalanced
+ * tree of depth 255. Runs the whole SHRINCS key generation. False when no
+ * mnemonic is loaded. */
+KERN_WARN_UNUSED_RESULT bool
+key_get_shrincs_public_key(const uint32_t *path, size_t path_depth,
+                           unsigned char pubkey_out[SHRINCS_PUBKEY_LEN]);
 
 #endif // KEY_H
