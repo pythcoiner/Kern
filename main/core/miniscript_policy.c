@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <wally_bip32.h>
 #include <wally_core.h>
 #include <wally_descriptor.h>
 
@@ -70,9 +71,42 @@ static char *copy_lower(char *dst, const char *src, size_t len) {
   return dst + len;
 }
 
-/* The text that identifies key expression `i`: the key, or for a musig(),
- * which libwally lists no key for, its participants joined. Freed with
- * wally_free_string(), libc free() underneath. */
+/* A derived SHRINCS key, which libwally lists no key for */
+static bool is_derived_shrincs_key(const struct wally_descriptor *desc,
+                                   uint32_t i) {
+  uint32_t features = 0;
+  return wally_descriptor_get_key_features(desc, i, &features) == WALLY_OK &&
+         (features & WALLY_MS_IS_SHRINCS) && !(features & WALLY_MS_IS_RAW);
+}
+
+/* "shrincs:" then the origin of a derived SHRINCS key, ' for hardened: its
+ * expressions at other child paths share its letter, as those of an xpub do.
+ */
+static char *shrincs_identity_alloc(const struct wally_descriptor *desc,
+                                    uint32_t i) {
+  unsigned char fp[BIP32_KEY_FINGERPRINT_LEN];
+  char *origin = NULL;
+  char *text = NULL;
+  if (wally_descriptor_get_key_origin_fingerprint(desc, i, fp, sizeof(fp)) ==
+          WALLY_OK &&
+      wally_descriptor_get_key_origin_path_str(desc, i, &origin) == WALLY_OK) {
+    text = malloc(sizeof("shrincs:") + 2 * sizeof(fp) + 1 + strlen(origin));
+    if (text) {
+      char *path = text + sprintf(text, "shrincs:%02x%02x%02x%02x/", fp[0],
+                                  fp[1], fp[2], fp[3]);
+      for (const char *c = origin; *c; c++)
+        *path++ = (*c == 'h' || *c == 'H') ? '\'' : *c;
+      *path = '\0';
+    }
+  }
+  wally_free_string(origin);
+  return text;
+}
+
+/* The text that identifies key expression `i`: the key, for a musig(), which
+ * libwally lists no key for, its participants joined, or the origin of a
+ * derived SHRINCS key. Freed with wally_free_string(), libc free()
+ * underneath. */
 static char *key_identity_alloc(const struct wally_descriptor *desc,
                                 uint32_t i) {
   char *key = NULL;
@@ -80,6 +114,8 @@ static char *key_identity_alloc(const struct wally_descriptor *desc,
   size_t participants = 0;
   if (wally_descriptor_get_key(desc, i, &key) == WALLY_OK)
     return key;
+  if (is_derived_shrincs_key(desc, i))
+    return shrincs_identity_alloc(desc, i);
   if (wally_descriptor_get_key_features(desc, i, &features) != WALLY_OK ||
       !(features & WALLY_MS_IS_MUSIG) ||
       wally_descriptor_get_musig_num_participants(desc, i, &participants) !=
@@ -182,13 +218,19 @@ char *miniscript_policy_string(const struct wally_descriptor *desc) {
   char *dst = out;
   bool ok = true;
   for (uint32_t i = 0; i < num_keys && ok; i++) {
-    char *key_str = NULL;
-    if (wally_descriptor_get_key(desc, i, &key_str) != WALLY_OK || !key_str) {
-      ok = false;
-      break;
-    }
     const char *start = NULL;
-    const char *end = find_key(src, key_str, &start);
+    const char *end = NULL;
+    char *key_str = NULL;
+    if (is_derived_shrincs_key(desc, i)) {
+      /* Written as its origin, and no text between key expressions holds a
+       * '[' */
+      start = strchr(src, '[');
+      end = start ? strchr(start, ']') : NULL;
+      end = end ? end + 1 : NULL;
+    } else if (wally_descriptor_get_key(desc, i, &key_str) == WALLY_OK &&
+               key_str) {
+      end = find_key(src, key_str, &start);
+    }
     if (!end) {
       ok = false;
     } else {
@@ -527,9 +569,9 @@ char *miniscript_policy_indent(const char *expr, size_t max_line_width) {
 
 static bool is_operator_fragment(const char *name, size_t len) {
   static const char *const OPS[] = {
-      "or_b",        "or_c",    "or_d",          "or_i",   "and_v",
-      "and_b",       "and_n",   "andor",         "thresh", "multi",
-      "sortedmulti", "multi_a", "sortedmulti_a",
+      "or_b",        "or_c",    "or_d",          "or_i",          "and_v",
+      "and_b",       "and_n",   "andor",         "thresh",        "multi",
+      "sortedmulti", "multi_a", "sortedmulti_a", "multi_shrincs",
   };
   for (size_t i = 0; i < sizeof(OPS) / sizeof(OPS[0]); i++)
     if (strlen(OPS[i]) == len && memcmp(OPS[i], name, len) == 0)
@@ -538,7 +580,7 @@ static bool is_operator_fragment(const char *name, size_t len) {
 }
 
 static bool is_wrapper_fragment(const char *name, size_t len) {
-  static const char *const WRAPPERS[] = {"wsh", "sh", "tr"};
+  static const char *const WRAPPERS[] = {"wsh", "sh", "tr", "mr"};
   for (size_t i = 0; i < sizeof(WRAPPERS) / sizeof(WRAPPERS[0]); i++)
     if (strlen(WRAPPERS[i]) == len && memcmp(WRAPPERS[i], name, len) == 0)
       return true;

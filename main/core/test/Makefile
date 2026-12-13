@@ -109,7 +109,8 @@ SRCS_REG_MATCH = test_registry_match.c
 TARGET_REG_MATCH = test_registry_match
 REGISTRY_SRC = ../registry.c $(REGISTRY_H) ../descriptor_validator.h ../miniscript_policy.h \
 	../bip138_backup.h ../bip138_keys.h ../descriptor_checksum.h ../key.h ../../utils/secure_mem.h \
-	../descriptor_keys.c ../descriptor_keys.h ../silent_payments.h
+	../descriptor_keys.c ../descriptor_keys.h ../silent_payments.h \
+	../shrincs_descriptor.c ../shrincs_descriptor.h
 DESCRIPTOR_CHECKSUM_SRC = ../descriptor_checksum.c ../descriptor_checksum.h
 # Kern's libwally descriptor parse flags and its musig() leaf rewrite, linked
 # by every test that parses; the rewrite needs descriptor_checksum.c too.
@@ -267,6 +268,10 @@ TARGET_MUSIG_PSBT = test_musig_psbt
 SRCS_NONCE_CACHE = test_nonce_cache.c
 TARGET_NONCE_CACHE = test_nonce_cache
 
+SRCS_SHRINCS_DESC = test_shrincs_descriptor.c
+TARGET_SHRINCS_DESC = test_shrincs_descriptor
+SHRINCS_DESC_SRC = ../shrincs_descriptor.c ../shrincs_descriptor.h ../descriptor_keys.c ../descriptor_keys.h
+
 SRCS_SHRINCS_STATE = test_shrincs_state.c
 TARGET_SHRINCS_STATE = test_shrincs_state
 SHRINCS_STATE_SRC = ../shrincs_state.c ../shrincs_state.h
@@ -287,7 +292,7 @@ PAYLOAD_CLASSIFY_SRC = ../payload_classify.c ../payload_classify.h \
 	../../utils/text_file.c ../../utils/text_file.h \
 	../../utils/secure_mem.h $(KEF_SRC)
 
-all: $(TARGET_DERIV) $(TARGET_SS_PARSE) $(TARGET_SS_WHITELISTED) $(TARGET_SS_REGEN) $(TARGET_PSB) $(TARGET_REG_MATCH) $(TARGET_REG_PARSE) $(TARGET_PSBT_CLASSIFY) $(TARGET_MS_POLICY) $(TARGET_BIP322) $(TARGET_ESTIMATED_ENTROPY) $(TARGET_UTF8) $(TARGET_PIN_ATTEMPT) $(TARGET_KEF) $(TARGET_PSBT_PARSE) $(TARGET_FW_UPDATE) $(TARGET_DESC_VALIDATOR) $(TARGET_STORAGE) $(TARGET_KEY) $(TARGET_CRYPTO_UTILS) $(TARGET_PBKDF2) $(TARGET_BIP138_KEYS) $(TARGET_BIP138_BACKUP) $(TARGET_MULTISIG_SETUP) $(TARGET_ADDRESS_MATCH) $(TARGET_DESCRIPTOR_TEXT) $(TARGET_MESSAGE_SIGN) $(TARGET_WALLY_DESCRIPTOR) $(TARGET_SEEDQR) $(TARGET_MNEMONIC_WORDS) $(TARGET_DESCRIPTOR_BRANCH) $(TARGET_SELF_TEST) $(TARGET_SBV2) $(TARGET_PSBT_REVIEW) $(TARGET_PAYLOAD_CLASSIFY) $(TARGET_SILENTPAYMENTS) $(TARGET_DLEQ) $(TARGET_SP_KEYS) $(TARGET_SP_PSBT) $(TARGET_MUSIG_PSBT) $(TARGET_NONCE_CACHE) $(TARGET_SHRINCS_STATE) $(TARGET_SHRINCS_MIGRATE)
+all: $(TARGET_DERIV) $(TARGET_SS_PARSE) $(TARGET_SS_WHITELISTED) $(TARGET_SS_REGEN) $(TARGET_PSB) $(TARGET_REG_MATCH) $(TARGET_REG_PARSE) $(TARGET_PSBT_CLASSIFY) $(TARGET_MS_POLICY) $(TARGET_BIP322) $(TARGET_ESTIMATED_ENTROPY) $(TARGET_UTF8) $(TARGET_PIN_ATTEMPT) $(TARGET_KEF) $(TARGET_PSBT_PARSE) $(TARGET_FW_UPDATE) $(TARGET_DESC_VALIDATOR) $(TARGET_STORAGE) $(TARGET_KEY) $(TARGET_CRYPTO_UTILS) $(TARGET_PBKDF2) $(TARGET_BIP138_KEYS) $(TARGET_BIP138_BACKUP) $(TARGET_MULTISIG_SETUP) $(TARGET_ADDRESS_MATCH) $(TARGET_DESCRIPTOR_TEXT) $(TARGET_MESSAGE_SIGN) $(TARGET_WALLY_DESCRIPTOR) $(TARGET_SEEDQR) $(TARGET_MNEMONIC_WORDS) $(TARGET_DESCRIPTOR_BRANCH) $(TARGET_SELF_TEST) $(TARGET_SBV2) $(TARGET_PSBT_REVIEW) $(TARGET_PAYLOAD_CLASSIFY) $(TARGET_SILENTPAYMENTS) $(TARGET_DLEQ) $(TARGET_SP_KEYS) $(TARGET_SP_PSBT) $(TARGET_MUSIG_PSBT) $(TARGET_NONCE_CACHE) $(TARGET_SHRINCS_STATE) $(TARGET_SHRINCS_MIGRATE) $(TARGET_SHRINCS_DESC)
 
 $(LIBWALLY): $(WALLY_SRC) $(WALLY_DEPS) $(WALLY_DIR)/kern_wally.c $(WALLY_DIR)/kern_wally.h $(ROOT)/components/secure_memory/secret_alloc.c $(ROOT)/components/secure_memory/include/secure_memory.h Makefile
 	$(CC) $(CFLAGS) $(WALLY_CFLAGS) -c -o combined.o $<
@@ -295,7 +300,7 @@ $(LIBWALLY): $(WALLY_SRC) $(WALLY_DEPS) $(WALLY_DIR)/kern_wally.c $(WALLY_DIR)/k
 	$(CC) $(CFLAGS) -I$(ROOT)/components/secure_memory/include -c -o secret_alloc.o $(ROOT)/components/secure_memory/secret_alloc.c
 	ar rcs $@ combined.o kern_wally.o secret_alloc.o
 
-$(TARGET_DERIV) $(TARGET_SS_PARSE) $(TARGET_SS_WHITELISTED) $(TARGET_SS_REGEN) $(TARGET_PSB) $(TARGET_REG_MATCH) $(TARGET_REG_PARSE) $(TARGET_PSBT_CLASSIFY) $(TARGET_MS_POLICY) $(TARGET_BIP322) $(TARGET_ESTIMATED_ENTROPY) $(TARGET_UTF8) $(TARGET_PIN_ATTEMPT) $(TARGET_KEF) $(TARGET_PSBT_PARSE) $(TARGET_FW_UPDATE) $(TARGET_DESC_VALIDATOR) $(TARGET_STORAGE) $(TARGET_KEY) $(TARGET_CRYPTO_UTILS) $(TARGET_PBKDF2) $(TARGET_BIP138_KEYS) $(TARGET_BIP138_BACKUP) $(TARGET_MULTISIG_SETUP) $(TARGET_ADDRESS_MATCH) $(TARGET_DESCRIPTOR_TEXT) $(TARGET_MESSAGE_SIGN) $(TARGET_WALLY_DESCRIPTOR) $(TARGET_SEEDQR) $(TARGET_MNEMONIC_WORDS) $(TARGET_DESCRIPTOR_BRANCH) $(TARGET_SELF_TEST) $(TARGET_SBV2) $(TARGET_PSBT_REVIEW) $(TARGET_PAYLOAD_CLASSIFY) $(TARGET_SILENTPAYMENTS) $(TARGET_DLEQ) $(TARGET_SP_KEYS) $(TARGET_SP_PSBT) $(TARGET_MUSIG_PSBT) $(TARGET_NONCE_CACHE) $(TARGET_SHRINCS_STATE) $(TARGET_SHRINCS_MIGRATE) $(PSBT_KEY_OBJ) $(STORAGE_OBJ) $(PBKDF2_OBJ) $(CRYPTO_INIT_LIB): $(COMMON_H)
+$(TARGET_DERIV) $(TARGET_SS_PARSE) $(TARGET_SS_WHITELISTED) $(TARGET_SS_REGEN) $(TARGET_PSB) $(TARGET_REG_MATCH) $(TARGET_REG_PARSE) $(TARGET_PSBT_CLASSIFY) $(TARGET_MS_POLICY) $(TARGET_BIP322) $(TARGET_ESTIMATED_ENTROPY) $(TARGET_UTF8) $(TARGET_PIN_ATTEMPT) $(TARGET_KEF) $(TARGET_PSBT_PARSE) $(TARGET_FW_UPDATE) $(TARGET_DESC_VALIDATOR) $(TARGET_STORAGE) $(TARGET_KEY) $(TARGET_CRYPTO_UTILS) $(TARGET_PBKDF2) $(TARGET_BIP138_KEYS) $(TARGET_BIP138_BACKUP) $(TARGET_MULTISIG_SETUP) $(TARGET_ADDRESS_MATCH) $(TARGET_DESCRIPTOR_TEXT) $(TARGET_MESSAGE_SIGN) $(TARGET_WALLY_DESCRIPTOR) $(TARGET_SEEDQR) $(TARGET_MNEMONIC_WORDS) $(TARGET_DESCRIPTOR_BRANCH) $(TARGET_SELF_TEST) $(TARGET_SBV2) $(TARGET_PSBT_REVIEW) $(TARGET_PAYLOAD_CLASSIFY) $(TARGET_SILENTPAYMENTS) $(TARGET_DLEQ) $(TARGET_SP_KEYS) $(TARGET_SP_PSBT) $(TARGET_MUSIG_PSBT) $(TARGET_NONCE_CACHE) $(TARGET_SHRINCS_STATE) $(TARGET_SHRINCS_MIGRATE) $(TARGET_SHRINCS_DESC) $(PSBT_KEY_OBJ) $(STORAGE_OBJ) $(PBKDF2_OBJ) $(CRYPTO_INIT_LIB): $(COMMON_H)
 
 $(TARGET_DERIV): $(SRCS_DERIV) $(BIP32_PATH_SRC)
 	$(CC) $(CFLAGS) $(TEST_INCS) -o $@ $(SRCS_DERIV) ../bip32_path.c
@@ -313,16 +318,16 @@ $(TARGET_PSB): $(SRCS_PSB) $(SS_SRC) $(KEY_STUB_SRC) $(LIBWALLY)
 	$(CC) $(CFLAGS) $(TEST_INCS) -o $@ $(SRCS_PSB) ../ss_whitelist.c ../script_templates.c $(KEY_STUB_SRC) $(LIBWALLY) -lmbedcrypto
 
 $(TARGET_REG_MATCH): $(SRCS_REG_MATCH) $(REGISTRY_SRC) $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) $(BIP32_PATH_SRC) $(DESCRIPTOR_CHECKSUM_SRC) $(DESCRIPTOR_PARSE_SRC) $(REGISTRY_STUB_SRC) $(LIBWALLY)
-	$(CC) $(CFLAGS) $(TEST_INCS) -o $@ $(SRCS_REG_MATCH) ../registry.c ../descriptor_keys.c $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) ../bip32_path.c ../descriptor_checksum.c ../descriptor_parse.c ../musig_leaves.c $(REGISTRY_STUB_SRC) $(LIBWALLY) -lmbedcrypto
+	$(CC) $(CFLAGS) $(TEST_INCS) -o $@ $(SRCS_REG_MATCH) ../registry.c ../descriptor_keys.c ../shrincs_descriptor.c $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) ../bip32_path.c ../descriptor_checksum.c ../descriptor_parse.c ../musig_leaves.c $(REGISTRY_STUB_SRC) $(LIBWALLY) -lmbedcrypto
 
 $(TARGET_REG_PARSE): $(SRCS_REG_PARSE) $(REGISTRY_SRC) $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) $(BIP32_PATH_SRC) $(DESCRIPTOR_CHECKSUM_SRC) $(DESCRIPTOR_PARSE_SRC) $(REGISTRY_STUB_SRC) $(LIBWALLY)
-	$(CC) $(CFLAGS) $(TEST_INCS) -o $@ $(SRCS_REG_PARSE) ../registry.c ../descriptor_keys.c $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) ../bip32_path.c ../descriptor_checksum.c ../descriptor_parse.c ../musig_leaves.c $(REGISTRY_STUB_SRC) $(LIBWALLY) -lmbedcrypto
+	$(CC) $(CFLAGS) $(TEST_INCS) -o $@ $(SRCS_REG_PARSE) ../registry.c ../descriptor_keys.c ../shrincs_descriptor.c $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) ../bip32_path.c ../descriptor_checksum.c ../descriptor_parse.c ../musig_leaves.c $(REGISTRY_STUB_SRC) $(LIBWALLY) -lmbedcrypto
 
 $(PSBT_KEY_OBJ): $(KEY_SRC) $(LIBWALLY)
 	$(CC) $(CFLAGS) $(TEST_INCS) -Dkey_get_fingerprint=key_get_fingerprint_raw -c -o $@ ../key.c
 
 $(TARGET_PSBT_CLASSIFY): $(SRCS_PSBT_CLASSIFY) sp_fixture.h ../settings.h $(PSBT_SRC) ../psbt_gate.c ../psbt_gate.h ../psbt_parse.c $(SS_SRC) $(KEY_SRC) $(REGISTRY_SRC) $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) $(DESCRIPTOR_CHECKSUM_SRC) $(DESCRIPTOR_PARSE_SRC) $(SP_PSBT_SRC) $(NONCE_CACHE_SRC) $(LIBWALLY) $(PSBT_KEY_OBJ) $(CRYPTO_INIT_LIB) $(KERN_BNC)
-	$(CC) $(CFLAGS) $(KEF_INCS) $(BNC_INCS) -DPSBT_TESTING -Wl,--wrap=malloc -Wl,--wrap=wally_psbt_signing_cache_disable -Wl,--wrap=wally_descriptor_to_script -o $@ $(SRCS_PSBT_CLASSIFY) $(PSBT_KEY_OBJ) ../ss_whitelist.c ../registry.c ../descriptor_keys.c $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) $(PSBT_C_SRCS) ../psbt_gate.c ../psbt_parse.c ../musig_psbt.c ../nonce_cache.c $(NVS_SIM_SRC) ../bip32_path.c ../script_templates.c ../descriptor_checksum.c ../descriptor_parse.c ../musig_leaves.c $(SP_PSBT_LINK) $(CRYPTO_INIT_LIB) $(SHRINCS_LIB) $(LIBWALLY) $(KERN_BNC_LIBS) -lmbedcrypto
+	$(CC) $(CFLAGS) $(KEF_INCS) $(BNC_INCS) -DPSBT_TESTING -Wl,--wrap=malloc -Wl,--wrap=wally_psbt_signing_cache_disable -Wl,--wrap=wally_descriptor_to_script -o $@ $(SRCS_PSBT_CLASSIFY) $(PSBT_KEY_OBJ) ../ss_whitelist.c ../registry.c ../descriptor_keys.c ../shrincs_descriptor.c $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) $(PSBT_C_SRCS) ../psbt_gate.c ../psbt_parse.c ../musig_psbt.c ../nonce_cache.c $(NVS_SIM_SRC) ../bip32_path.c ../script_templates.c ../descriptor_checksum.c ../descriptor_parse.c ../musig_leaves.c $(SP_PSBT_LINK) $(CRYPTO_INIT_LIB) $(SHRINCS_LIB) $(LIBWALLY) $(KERN_BNC_LIBS) -lmbedcrypto
 
 $(TARGET_PSBT_PARSE): $(SRCS_PSBT_PARSE) ../psbt_parse.c $(PSBT_H) $(KEY_SRC) $(DESCRIPTOR_CHECKSUM_SRC) $(SP_PSBT_SRC) $(LIBWALLY)
 	$(CC) $(CFLAGS) $(KEF_INCS) -o $@ $(SRCS_PSBT_PARSE) ../psbt_parse.c ../key.c ../bip32_path.c ../descriptor_checksum.c ../musig_leaves.c $(SP_PSBT_LINK) $(SHRINCS_LIB) $(LIBWALLY) -lmbedcrypto
@@ -356,7 +361,7 @@ $(TARGET_FW_UPDATE): $(SRCS_FW_UPDATE) $(FW_UPDATE_SRC) $(wildcard stubs/*.h)
 # firmware build carries -Wno-format for the same reason.
 $(TARGET_DESC_VALIDATOR): $(SRCS_DESC_VALIDATOR) $(DESC_VALIDATOR_SRC) $(KEY_SRC) $(REGISTRY_SRC) $(REGISTRY_PERSIST_STUB_SRC) $(DESCRIPTOR_CHECKSUM_SRC) $(DESCRIPTOR_PARSE_SRC) $(SS_SRC) $(LIBWALLY)
 	$(CC) $(CFLAGS) $(TEST_INCS) -Wno-format-truncation -o $@ $(SRCS_DESC_VALIDATOR) \
-		../descriptor_validator.c ../wallet.c ../descriptor_parse.c ../musig_leaves.c ../key.c ../registry.c ../descriptor_keys.c $(REGISTRY_PERSIST_STUB_SRC) \
+		../descriptor_validator.c ../wallet.c ../descriptor_parse.c ../musig_leaves.c ../key.c ../registry.c ../descriptor_keys.c ../shrincs_descriptor.c $(REGISTRY_PERSIST_STUB_SRC) \
 		../descriptor_checksum.c ../bip32_path.c ../script_templates.c \
 		../ss_whitelist.c ../miniscript_policy.c $(SHRINCS_LIB) $(LIBWALLY) -lmbedcrypto
 
@@ -403,7 +408,7 @@ $(TARGET_BIP138_BACKUP): $(SRCS_BIP138_BACKUP) ../bip138_backup.c ../bip138_back
 	$(CC) $(CFLAGS) $(KEF_INCS) $(BIP138_INCS) -DBIP138_BACKUP_TESTING -Wl,--wrap=wally_descriptor_parse -Wno-format-truncation -o $@ $(SRCS_BIP138_BACKUP) \
 		../bip138_backup.c ../bip138_keys.c ../bip138_crypto.c \
 		../crypto_utils.c ../entropy_pool.c stubs/esp_hw_stub.c $(HOST_PBKDF2) \
-		../wallet.c ../descriptor_parse.c ../musig_leaves.c ../key.c ../registry.c ../descriptor_keys.c ../descriptor_validator.c ../descriptor_checksum.c ../bip32_path.c \
+		../wallet.c ../descriptor_parse.c ../musig_leaves.c ../key.c ../registry.c ../descriptor_keys.c ../shrincs_descriptor.c ../descriptor_validator.c ../descriptor_checksum.c ../bip32_path.c \
 		../script_templates.c ../ss_whitelist.c ../miniscript_policy.c ../silent_payments.c \
 		$(BIP138_SRCS) $(SHRINCS_LIB) $(LIBWALLY) -lmbedcrypto $(KEF_LIBS)
 
@@ -442,7 +447,7 @@ $(TARGET_MULTISIG_SETUP): $(SRCS_MULTISIG_SETUP) $(MULTISIG_SETUP_SRC) $(LIBWALL
 	$(CC) $(CFLAGS) $(TEST_INCS) -o $@ $(SRCS_MULTISIG_SETUP) ../multisig_setup.c $(LIBWALLY) -lmbedcrypto
 
 $(TARGET_PSBT_REVIEW): $(SRCS_PSBT_REVIEW) $(PSBT_REVIEW_SRC) $(PSBT_SRC) ../psbt_parse.c $(SS_SRC) $(KEY_SRC) $(REGISTRY_SRC) $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) $(DESCRIPTOR_CHECKSUM_SRC) $(DESCRIPTOR_PARSE_SRC) $(SP_PSBT_SRC) $(NONCE_CACHE_SRC) $(CRYPTO_INIT_LIB) $(LIBWALLY) $(KERN_BNC)
-	$(CC) $(CFLAGS) $(KEF_INCS) $(BNC_INCS) -o $@ $(SRCS_PSBT_REVIEW) ../psbt_review.c $(PSBT_C_SRCS) ../psbt_parse.c ../musig_psbt.c ../nonce_cache.c $(NVS_SIM_SRC) ../key.c ../ss_whitelist.c ../registry.c ../descriptor_keys.c $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) ../bip32_path.c ../script_templates.c ../descriptor_checksum.c ../descriptor_parse.c ../musig_leaves.c $(SP_PSBT_LINK) $(CRYPTO_INIT_LIB) $(SHRINCS_LIB) $(LIBWALLY) $(KERN_BNC_LIBS) -lmbedcrypto
+	$(CC) $(CFLAGS) $(KEF_INCS) $(BNC_INCS) -o $@ $(SRCS_PSBT_REVIEW) ../psbt_review.c $(PSBT_C_SRCS) ../psbt_parse.c ../musig_psbt.c ../nonce_cache.c $(NVS_SIM_SRC) ../key.c ../ss_whitelist.c ../registry.c ../descriptor_keys.c ../shrincs_descriptor.c $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) ../bip32_path.c ../script_templates.c ../descriptor_checksum.c ../descriptor_parse.c ../musig_leaves.c $(SP_PSBT_LINK) $(CRYPTO_INIT_LIB) $(SHRINCS_LIB) $(LIBWALLY) $(KERN_BNC_LIBS) -lmbedcrypto
 
 $(TARGET_PAYLOAD_CLASSIFY): $(SRCS_PAYLOAD_CLASSIFY) $(PAYLOAD_CLASSIFY_SRC) ../psbt_parse.c $(SP_PSBT_SRC) $(KEY_SRC) $(SCRIPT_TEMPLATE_SRC) $(DESCRIPTOR_CHECKSUM_SRC) $(LIBWALLY)
 	$(CC) $(CFLAGS) $(KEF_INCS) -o $@ $(SRCS_PAYLOAD_CLASSIFY) ../payload_classify.c ../psbt_parse.c ../sp_psbt.c ../silent_payments.c ../dleq.c ../descriptor_checksum.c ../musig_leaves.c ../message_sign.c ../key.c ../bip32_path.c ../script_templates.c ../../qr/seedqr.c ../../utils/text_file.c ../kef.c ../base43.c ../crypto_utils.c ../entropy_pool.c $(HOST_PBKDF2) $(DEFLATE_DIR)/deflate_codec.c stubs/esp_hw_stub.c $(SHRINCS_LIB) $(LIBWALLY) $(KEF_LIBS)
@@ -460,10 +465,13 @@ $(TARGET_SP_PSBT): $(SRCS_SP_PSBT) sp_fixture.h bip375_fixture.h $(SP_PSBT_SRC) 
 	$(CC) $(CFLAGS) $(KEF_INCS) -o $@ $(SRCS_SP_PSBT) ../psbt_parse.c ../key.c ../bip32_path.c ../descriptor_checksum.c ../musig_leaves.c $(SP_PSBT_LINK) $(SHRINCS_LIB) $(LIBWALLY) -lmbedcrypto
 
 $(TARGET_MUSIG_PSBT): $(SRCS_MUSIG_PSBT) $(PSBT_SRC) ../psbt_gate.c ../psbt_gate.h ../psbt_parse.c $(KEY_SRC) $(REGISTRY_SRC) $(DESCRIPTOR_CHECKSUM_SRC) $(DESCRIPTOR_PARSE_SRC) $(SS_SRC) $(SP_PSBT_SRC) $(NONCE_CACHE_SRC) $(LIBWALLY) $(KERN_BNC)
-	$(CC) $(CFLAGS) $(KEF_INCS) $(BNC_INCS) -o $@ $(SRCS_MUSIG_PSBT) ../musig_psbt.c $(PSBT_C_SRCS) ../psbt_gate.c ../psbt_parse.c ../registry.c ../descriptor_keys.c ../key.c ../wallet.c ../descriptor_parse.c ../musig_leaves.c $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) ../bip32_path.c ../descriptor_checksum.c ../ss_whitelist.c ../script_templates.c $(SP_PSBT_LINK) ../nonce_cache.c $(NVS_SIM_SRC) $(SHRINCS_LIB) $(LIBWALLY) $(KERN_BNC_LIBS) -lmbedcrypto
+	$(CC) $(CFLAGS) $(KEF_INCS) $(BNC_INCS) -o $@ $(SRCS_MUSIG_PSBT) ../musig_psbt.c $(PSBT_C_SRCS) ../psbt_gate.c ../psbt_parse.c ../registry.c ../descriptor_keys.c ../shrincs_descriptor.c ../key.c ../wallet.c ../descriptor_parse.c ../musig_leaves.c $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) ../bip32_path.c ../descriptor_checksum.c ../ss_whitelist.c ../script_templates.c $(SP_PSBT_LINK) ../nonce_cache.c $(NVS_SIM_SRC) $(SHRINCS_LIB) $(LIBWALLY) $(KERN_BNC_LIBS) -lmbedcrypto
 
 $(TARGET_NONCE_CACHE): $(SRCS_NONCE_CACHE) $(NONCE_CACHE_SRC) $(KEY_SRC) $(CRYPTO_UTILS_SRC) $(LIBWALLY) $(KERN_BNC)
 	$(CC) $(CFLAGS) $(KEF_INCS) $(BNC_INCS) -o $@ $(SRCS_NONCE_CACHE) ../nonce_cache.c ../key.c ../bip32_path.c ../crypto_utils.c ../entropy_pool.c stubs/esp_hw_stub.c $(HOST_PBKDF2) $(NVS_SIM_SRC) $(SHRINCS_LIB) $(LIBWALLY) $(KERN_BNC_LIBS) -lmbedcrypto
+
+$(TARGET_SHRINCS_DESC): $(SRCS_SHRINCS_DESC) $(SHRINCS_DESC_SRC) $(DESCRIPTOR_PARSE_SRC) $(KEY_SRC) $(LIBWALLY)
+	$(CC) $(CFLAGS) $(TEST_INCS) -Wl,--wrap=key_get_shrincs_public_key -o $@ $(SRCS_SHRINCS_DESC) ../shrincs_descriptor.c ../descriptor_keys.c ../descriptor_parse.c ../musig_leaves.c ../descriptor_checksum.c ../key.c ../bip32_path.c $(SHRINCS_LIB) $(LIBWALLY) -lmbedcrypto
 
 $(TARGET_SHRINCS_STATE): $(SRCS_SHRINCS_STATE) $(SHRINCS_STATE_SRC) $(KEY_SRC) $(LIBWALLY)
 	$(CC) $(CFLAGS) $(KEF_INCS) -Wl,--wrap=nvs_set_u16 -Wl,--wrap=nvs_commit -o $@ $(SRCS_SHRINCS_STATE) ../shrincs_state.c ../key.c ../bip32_path.c $(NVS_SIM_SRC) $(SHRINCS_LIB) $(LIBWALLY) -lmbedcrypto
@@ -490,14 +498,14 @@ FUZZ_ITERATIONS ?= 20000
 
 fuzz_psbt: $(FUZZ_DIR)/fuzz_psbt.c $(FUZZ_DIR)/fuzz_stubs.c $(FUZZ_DEPS) $(PSBT_SRC) $(REGISTRY_SRC) $(SS_SRC) $(KEY_SRC) $(BIP322_SRC) ../psbt_parse.c $(SP_PSBT_SRC) $(NONCE_CACHE_SRC) $(KERN_BNC)
 	$(CC) $(CFLAGS) $(KEF_INCS) $(BNC_INCS) -o $@ $(FUZZ_DIR)/fuzz_psbt.c $(FUZZ_DIR)/fuzz_stubs.c $(FUZZ_MAIN) \
-		$(PSBT_C_SRCS) ../psbt_parse.c ../bip322.c ../message_sign.c ../key.c ../registry.c ../descriptor_keys.c \
+		$(PSBT_C_SRCS) ../psbt_parse.c ../bip322.c ../message_sign.c ../key.c ../registry.c ../descriptor_keys.c ../shrincs_descriptor.c \
 		../ss_whitelist.c ../bip32_path.c ../script_templates.c ../descriptor_checksum.c \
 		../descriptor_parse.c ../musig_leaves.c $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) \
 		../musig_psbt.c ../nonce_cache.c $(NVS_SIM_SRC) $(SP_PSBT_LINK) $(SHRINCS_LIB) $(LIBWALLY) $(KERN_BNC_LIBS) -lmbedcrypto
 
 fuzz_descriptor: $(FUZZ_DIR)/fuzz_descriptor.c $(FUZZ_DIR)/fuzz_stubs.c $(FUZZ_DEPS) $(DESC_VALIDATOR_SRC) $(REGISTRY_SRC) $(SS_SRC) $(KEY_SRC)
 	$(CC) $(CFLAGS) $(TEST_INCS) -Wno-format-truncation -o $@ $(FUZZ_DIR)/fuzz_descriptor.c $(FUZZ_DIR)/fuzz_stubs.c $(FUZZ_MAIN) \
-		../descriptor_validator.c ../wallet.c ../descriptor_parse.c ../musig_leaves.c ../key.c ../registry.c ../descriptor_keys.c \
+		../descriptor_validator.c ../wallet.c ../descriptor_parse.c ../musig_leaves.c ../key.c ../registry.c ../descriptor_keys.c ../shrincs_descriptor.c \
 		$(REGISTRY_PERSIST_STUB_SRC) ../descriptor_checksum.c ../bip32_path.c \
 		../script_templates.c ../ss_whitelist.c ../miniscript_policy.c $(SHRINCS_LIB) $(LIBWALLY) -lmbedcrypto
 
@@ -515,7 +523,7 @@ fuzz: $(FUZZ_TARGETS)
 	./fuzz_descriptor -n $(FUZZ_ITERATIONS) $(FUZZ_DIR)/corpus/text
 	./fuzz_text -n $(FUZZ_ITERATIONS) $(FUZZ_DIR)/corpus/text
 
-run: $(TARGET_DERIV) $(TARGET_SS_PARSE) $(TARGET_SS_WHITELISTED) $(TARGET_SS_REGEN) $(TARGET_PSB) $(TARGET_REG_MATCH) $(TARGET_REG_PARSE) $(TARGET_PSBT_CLASSIFY) $(TARGET_MS_POLICY) $(TARGET_BIP322) $(TARGET_ESTIMATED_ENTROPY) $(TARGET_UTF8) $(TARGET_PIN_ATTEMPT) $(TARGET_KEF) $(TARGET_PSBT_PARSE) $(TARGET_FW_UPDATE) $(TARGET_DESC_VALIDATOR) $(TARGET_STORAGE) $(TARGET_KEY) $(TARGET_CRYPTO_UTILS) $(TARGET_PBKDF2) $(TARGET_BIP138_KEYS) $(TARGET_BIP138_BACKUP) $(TARGET_MULTISIG_SETUP) $(TARGET_ADDRESS_MATCH) $(TARGET_DESCRIPTOR_TEXT) $(TARGET_MESSAGE_SIGN) $(TARGET_WALLY_DESCRIPTOR) $(TARGET_SEEDQR) $(TARGET_MNEMONIC_WORDS) $(TARGET_DESCRIPTOR_BRANCH) $(TARGET_SELF_TEST) $(TARGET_SBV2) $(TARGET_PSBT_REVIEW) $(TARGET_PAYLOAD_CLASSIFY) $(TARGET_SILENTPAYMENTS) $(TARGET_DLEQ) $(TARGET_SP_KEYS) $(TARGET_SP_PSBT) $(TARGET_MUSIG_PSBT) $(TARGET_NONCE_CACHE) $(TARGET_SHRINCS_STATE) $(TARGET_SHRINCS_MIGRATE)
+run: $(TARGET_DERIV) $(TARGET_SS_PARSE) $(TARGET_SS_WHITELISTED) $(TARGET_SS_REGEN) $(TARGET_PSB) $(TARGET_REG_MATCH) $(TARGET_REG_PARSE) $(TARGET_PSBT_CLASSIFY) $(TARGET_MS_POLICY) $(TARGET_BIP322) $(TARGET_ESTIMATED_ENTROPY) $(TARGET_UTF8) $(TARGET_PIN_ATTEMPT) $(TARGET_KEF) $(TARGET_PSBT_PARSE) $(TARGET_FW_UPDATE) $(TARGET_DESC_VALIDATOR) $(TARGET_STORAGE) $(TARGET_KEY) $(TARGET_CRYPTO_UTILS) $(TARGET_PBKDF2) $(TARGET_BIP138_KEYS) $(TARGET_BIP138_BACKUP) $(TARGET_MULTISIG_SETUP) $(TARGET_ADDRESS_MATCH) $(TARGET_DESCRIPTOR_TEXT) $(TARGET_MESSAGE_SIGN) $(TARGET_WALLY_DESCRIPTOR) $(TARGET_SEEDQR) $(TARGET_MNEMONIC_WORDS) $(TARGET_DESCRIPTOR_BRANCH) $(TARGET_SELF_TEST) $(TARGET_SBV2) $(TARGET_PSBT_REVIEW) $(TARGET_PAYLOAD_CLASSIFY) $(TARGET_SILENTPAYMENTS) $(TARGET_DLEQ) $(TARGET_SP_KEYS) $(TARGET_SP_PSBT) $(TARGET_MUSIG_PSBT) $(TARGET_NONCE_CACHE) $(TARGET_SHRINCS_STATE) $(TARGET_SHRINCS_MIGRATE) $(TARGET_SHRINCS_DESC)
 	./$(TARGET_DERIV)
 	./$(TARGET_SS_PARSE)
 	./$(TARGET_SS_WHITELISTED)
@@ -558,10 +566,11 @@ run: $(TARGET_DERIV) $(TARGET_SS_PARSE) $(TARGET_SS_WHITELISTED) $(TARGET_SS_REG
 	./$(TARGET_MUSIG_PSBT)
 	./$(TARGET_NONCE_CACHE)
 	./$(TARGET_SHRINCS_STATE)
+	./$(TARGET_SHRINCS_DESC)
 	./$(TARGET_SHRINCS_MIGRATE)
 
 clean:
-	rm -f $(TARGET_DERIV) $(TARGET_SS_PARSE) $(TARGET_SS_WHITELISTED) $(TARGET_SS_REGEN) $(TARGET_PSB) $(TARGET_REG_MATCH) $(TARGET_REG_PARSE) $(TARGET_PSBT_CLASSIFY) $(TARGET_MS_POLICY) $(TARGET_BIP322) $(TARGET_ESTIMATED_ENTROPY) $(TARGET_UTF8) $(TARGET_PIN_ATTEMPT) $(TARGET_KEF) $(TARGET_PSBT_PARSE) $(TARGET_FW_UPDATE) $(TARGET_DESC_VALIDATOR) $(TARGET_STORAGE) $(TARGET_KEY) $(TARGET_CRYPTO_UTILS) $(TARGET_PBKDF2) $(TARGET_BIP138_KEYS) $(TARGET_BIP138_BACKUP) $(TARGET_MULTISIG_SETUP) $(TARGET_ADDRESS_MATCH) $(TARGET_DESCRIPTOR_TEXT) $(TARGET_MESSAGE_SIGN) $(TARGET_WALLY_DESCRIPTOR) $(TARGET_SEEDQR) $(TARGET_MNEMONIC_WORDS) $(TARGET_DESCRIPTOR_BRANCH) $(TARGET_SELF_TEST) $(TARGET_SBV2) $(TARGET_PSBT_REVIEW) $(TARGET_PAYLOAD_CLASSIFY) $(TARGET_SILENTPAYMENTS) $(TARGET_DLEQ) $(TARGET_SP_KEYS) $(TARGET_SP_PSBT) $(TARGET_MUSIG_PSBT) $(TARGET_NONCE_CACHE) $(TARGET_SHRINCS_STATE) $(TARGET_SHRINCS_MIGRATE) $(FUZZ_TARGETS) $(LIBWALLY) $(SHRINCS_LIB) $(SHRINCS_OBJS) combined.o kern_wally.o secret_alloc.o $(PSBT_KEY_OBJ) $(STORAGE_OBJ) $(PBKDF2_OBJ) $(CRYPTO_INIT_LIB) $(CRYPTO_INIT_OBJS)
+	rm -f $(TARGET_DERIV) $(TARGET_SS_PARSE) $(TARGET_SS_WHITELISTED) $(TARGET_SS_REGEN) $(TARGET_PSB) $(TARGET_REG_MATCH) $(TARGET_REG_PARSE) $(TARGET_PSBT_CLASSIFY) $(TARGET_MS_POLICY) $(TARGET_BIP322) $(TARGET_ESTIMATED_ENTROPY) $(TARGET_UTF8) $(TARGET_PIN_ATTEMPT) $(TARGET_KEF) $(TARGET_PSBT_PARSE) $(TARGET_FW_UPDATE) $(TARGET_DESC_VALIDATOR) $(TARGET_STORAGE) $(TARGET_KEY) $(TARGET_CRYPTO_UTILS) $(TARGET_PBKDF2) $(TARGET_BIP138_KEYS) $(TARGET_BIP138_BACKUP) $(TARGET_MULTISIG_SETUP) $(TARGET_ADDRESS_MATCH) $(TARGET_DESCRIPTOR_TEXT) $(TARGET_MESSAGE_SIGN) $(TARGET_WALLY_DESCRIPTOR) $(TARGET_SEEDQR) $(TARGET_MNEMONIC_WORDS) $(TARGET_DESCRIPTOR_BRANCH) $(TARGET_SELF_TEST) $(TARGET_SBV2) $(TARGET_PSBT_REVIEW) $(TARGET_PAYLOAD_CLASSIFY) $(TARGET_SILENTPAYMENTS) $(TARGET_DLEQ) $(TARGET_SP_KEYS) $(TARGET_SP_PSBT) $(TARGET_MUSIG_PSBT) $(TARGET_NONCE_CACHE) $(TARGET_SHRINCS_STATE) $(TARGET_SHRINCS_MIGRATE) $(TARGET_SHRINCS_DESC) $(FUZZ_TARGETS) $(LIBWALLY) $(SHRINCS_LIB) $(SHRINCS_OBJS) combined.o kern_wally.o secret_alloc.o $(PSBT_KEY_OBJ) $(STORAGE_OBJ) $(PBKDF2_OBJ) $(CRYPTO_INIT_LIB) $(CRYPTO_INIT_OBJS)
 	rm -rf $(KERN_BNC_DIR)
 
 .PHONY: all run clean fuzz $(KERN_BNC)

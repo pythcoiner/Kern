@@ -51,6 +51,11 @@
    BIP377_CAPABILITY_UNREGISTER_DESCRIPTOR | BIP377_CAPABILITY_MUSIG2 |        \
    BIP377_CAPABILITY_NONCE_CACHE)
 
+#define UNADVERTISED_MESSAGE "P2MR and SHRINCS are not supported yet"
+// What a SHRINCS key needs
+#define SHRINCS_CAPABILITIES                                                   \
+  (BIP377_CAPABILITY_P2MR | BIP377_CAPABILITY_SHRINCS)
+
 // What a decoded request may take: its strings and byte fields are copies
 // of the message, so only a request built to exhaust memory goes past it
 #define BIP_FLOW_MAX_REQUEST_MEM (2 * QR_PARSER_MAX_STORED_BYTES)
@@ -538,6 +543,32 @@ static uint8_t request_descriptor_error(const bip377_descriptor_body *body) {
                         : BIP377_RESPONSE_ERROR_DESCRIPTOR_REGISTRATION_FAILED;
 }
 
+// A request naming `desc` needs these capabilities, which Kern does not
+// advertise yet, and gets ERROR 0x0E: P2MR for an mr() descriptor, SHRINCS too
+// for a SHRINCS key
+static bool needs_unadvertised(const struct wally_descriptor *desc) {
+  uint32_t features = 0;
+  uint32_t needed = 0;
+  if (wally_descriptor_get_features(desc, &features) != WALLY_OK)
+    return false;
+  if (features & WALLY_MS_IS_P2MR)
+    needed |= BIP377_CAPABILITY_P2MR;
+  if (features & WALLY_MS_IS_SHRINCS)
+    needed |= SHRINCS_CAPABILITIES;
+  return (needed & ~KERN_CAPABILITIES) != 0;
+}
+
+// Same for a descriptor on the wallet network; the request fails on another
+// one anyway
+static bool descriptor_needs_unadvertised(const char *descriptor) {
+  struct wally_descriptor *desc = NULL;
+  bool needs = wallet_descriptor_parse(descriptor, NULL, wallet_wally_network(),
+                                       &desc) == WALLY_OK &&
+               needs_unadvertised(desc);
+  wally_descriptor_free(desc);
+  return needs;
+}
+
 static const char *
 register_error_message(descriptor_validation_result_t result) {
   switch (result) {
@@ -550,9 +581,9 @@ register_error_message(descriptor_validation_result_t result) {
   case VALIDATION_INVALID_HARDENED_NOTATION:
     return "Descriptor uses 'H'. Use ' or h for hardened.";
   case VALIDATION_UNSUPPORTED_MINISCRIPT:
-    return "Only wsh() and tr() miniscript is supported";
+    return "Only wsh(), tr() and mr() miniscript is supported";
   case VALIDATION_UNSUPPORTED_TOP_LEVEL:
-    return "Descriptor type not supported (use sh, wsh or tr)";
+    return "Descriptor type not supported (use sh, wsh, tr or mr)";
   case VALIDATION_UNSUPPORTED_SCRIPT:
     return "Script too large (max 15 multisig keys)";
   case VALIDATION_PRIVATE_KEY:
@@ -561,6 +592,8 @@ register_error_message(descriptor_validation_result_t result) {
     return "Too many keys in descriptor";
   case VALIDATION_UNSUPPORTED_KEY_ORIGIN:
     return "Your key's derivation path is not supported";
+  case VALIDATION_SHRINCS_PATH_TOO_DEEP:
+    return "SHRINCS key derivation path too deep";
   case VALIDATION_TR_INTERNAL_NOT_UNSPENDABLE:
     return "Taproot internal key not provably unspendable";
   case VALIDATION_NETWORK_MISMATCH:
@@ -635,6 +668,11 @@ register_validation_cb(const descriptor_validation_outcome_t *outcome,
 static void register_descriptor(const registry_entry_t *entry,
                                 const char *descriptor) {
   const char *alias = ctx.request->body.register_descriptor.descriptor_alias;
+  if (descriptor_needs_unadvertised(descriptor)) {
+    show_register_refusal(BIP377_RESPONSE_ERROR_UNSUPPORTED_OPERATION,
+                          UNADVERTISED_MESSAGE);
+    return;
+  }
   if ((entry && (entry->persisted ||
                  !registry_entry_is_descriptor(entry, descriptor))) ||
       registry_sp_alias_exists(alias)) {
@@ -695,12 +733,18 @@ static uint8_t resolve_descriptor(const char *alias,
                                   const registry_entry_t **entry_out) {
   *entry_out = registry_find_by_id(alias);
   if (*entry_out)
-    return 0;
+    return needs_unadvertised((*entry_out)->desc)
+               ? BIP377_RESPONSE_ERROR_UNSUPPORTED_OPERATION
+               : 0;
   if (!body)
     return BIP377_RESPONSE_ERROR_UNKNOWN_DESCRIPTOR_ALIAS;
   char *descriptor = request_descriptor_alloc(body);
   if (!descriptor)
     return request_descriptor_error(body);
+  if (descriptor_needs_unadvertised(descriptor)) {
+    free(descriptor);
+    return BIP377_RESPONSE_ERROR_UNSUPPORTED_OPERATION;
+  }
   wallet_network_t network;
   if (descriptor_infer_network(descriptor, &network) &&
       network != wallet_get_network()) {
@@ -831,6 +875,9 @@ static void show_descriptor_error(uint8_t error) {
     break;
   case BIP377_RESPONSE_ERROR_UNSUPPORTED_DESCRIPTOR_FORM:
     show_error_response(error, "Descriptor form not taken here");
+    break;
+  case BIP377_RESPONSE_ERROR_UNSUPPORTED_OPERATION:
+    show_error_response(error, UNADVERTISED_MESSAGE);
     break;
   case BIP377_RESPONSE_ERROR_INTERNAL:
     show_error_response(error, "Out of memory");

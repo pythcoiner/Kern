@@ -1162,6 +1162,101 @@ static void test_leaf_musig(void) {
   check("leaf musig() rejections register nothing", registry_count() == 0);
 }
 
+/* mr() with secp256k1, musig() and SHRINCS keys. Our SHRINCS keys are ours by
+ * fingerprint; the registry's key is our first secp256k1 one. */
+static void test_mr(void) {
+  registry_clear();
+  const char *ours = xpub_at("m/87'/0'/0'/0");
+  const char *other = xpub_at("m/87'/0'/1'/0");
+  const char *mr = descf(
+      "mr({pk([" FP "/87'/0'/0'/0]%s/<0;1>/*),and_v(v:shrincs([" FP
+      "/87'/0'/0'/0]<0;1>/*),and_v(v:shrincs([deadbeef/87'/0'/0'/0]<0;1>/*),"
+      "pk([deadbeef/87'/0'/1'/0]%s/<0;1>/*)))})",
+      ours, other);
+  check("mr() with SHRINCS keys accepted", run(mr) == VALIDATION_SUCCESS);
+  check("info: mr() is a miniscript policy of four keys",
+        info_seen.is_miniscript && info_seen.num_keys == 4 &&
+            strcmp(info_seen.script_type, "mr") == 0);
+  check("info: policy with SHRINCS keys as letters",
+        strcmp(info_seen.policy, "mr({pk(A),and_v(v:shrincs(B),and_v(v:"
+                                 "shrincs(C),pk(D)))})") == 0);
+  check("info: our SHRINCS key by its origin, without an xpub",
+        info_seen.keys[1].shrincs &&
+            strcmp(info_seen.keys[1].fingerprint_hex, FP_UPPER) == 0 &&
+            strcmp(info_seen.keys[1].derivation, "m/87'/0'/0'/0") == 0 &&
+            info_seen.keys[1].xpub[0] == '\0');
+  check("info: a cosigner SHRINCS key",
+        info_seen.keys[2].shrincs &&
+            strcmp(info_seen.keys[2].fingerprint_hex, "DEADBEEF") == 0);
+  check("info: the xpubs are no SHRINCS keys",
+        !info_seen.keys[0].shrincs && !info_seen.keys[3].shrincs);
+  const registry_entry_t *entry = registry_get(0);
+  check("registry: our key is the xpub, our only own key",
+        registry_count() == 1 && entry->my_key_index == 0 &&
+            entry->num_own_keys == 1 && entry->own_keys[0].key_index == 0);
+  check("registry: an mr() with SHRINCS keys has a script id",
+        entry->has_script_id);
+  check("the same mr() with an uppercase fingerprint and h is a duplicate",
+        run(descf("mr({pk([" FP "/87'/0'/0'/0]%s/<0;1>/*),and_v(v:shrincs([" FP
+                  "/87h/0h/0h/0]<0;1>/*),and_v(v:shrincs([DEADBEEF/87'/0'/0'/0]"
+                  "<0;1>/*),pk([deadbeef/87'/0'/1'/0]%s/<0;1>/*)))})",
+                  ours, other)) == VALIDATION_DUPLICATE);
+  check("another cosigner SHRINCS key is another descriptor",
+        run(descf("mr({pk([" FP "/87'/0'/0'/0]%s/<0;1>/*),and_v(v:shrincs([" FP
+                  "/87'/0'/0'/0]<0;1>/*),and_v(v:shrincs([deadbeef/87'/0'/0'/1]"
+                  "<0;1>/*),pk([deadbeef/87'/0'/1'/0]%s/<0;1>/*)))})",
+                  ours, other)) == VALIDATION_SUCCESS &&
+            registry_count() == 2);
+  registry_clear();
+
+  check("mr() of secp256k1 keys accepted",
+        run(descf("mr({pk([" FP "/87'/0'/0'/0]%s/<0;1>/*),pk([deadbeef/87'/0'/"
+                  "1'/0]%s/<0;1>/*)})",
+                  ours, other)) == VALIDATION_SUCCESS &&
+            strcmp(info_seen.policy, "mr({pk(A),pk(B)})") == 0);
+  registry_clear();
+  check(
+      "musig() in an mr() leaf accepted",
+      run(descf("mr(and_v(v:shrincs([" FP "/87'/0'/0'/0]<0;1>/*),pk(musig([" FP
+                "/87'/0'/0'/0]%s,[deadbeef/87'/0'/1'/0]%s)/<0;1>/*)))",
+                ours, other)) == VALIDATION_SUCCESS &&
+          info_seen.musig_participants == 2 && info_seen.keys[0].shrincs);
+  registry_clear();
+
+  check("our SHRINCS key without an own xpub: fingerprint not found",
+        run("mr(and_v(v:shrincs([" FP "/87'/0'/0'/0]<0;1>/*),pk([deadbeef/87'/"
+            "0'/1'/0]xpub6ERApfZwUNrhLCkDtcHTcxd75RbzS1ed54G1LkBUHQVHQKqhMkhg"
+            "bmJbZRkrgZw4koxb5JaHWkY4ALHY2grBGRjaDMzQLcgJvLJuZZvRcEL/<0;1>/"
+            "*)))") == VALIDATION_FINGERPRINT_NOT_FOUND);
+  check("a SHRINCS key past the deepest path Kern derives rejected",
+        run(descf("mr({pk([" FP "/87'/0'/0'/0]%s/<0;1>/*),and_v(v:shrincs([" FP
+                  "/87'/0'/0'/0/1/2/3/4/5/6]<0;1>/*),pk([deadbeef/87'/0'/1'/0]"
+                  "%s/<0;1>/*))})",
+                  ours, other)) == VALIDATION_SHRINCS_PATH_TOO_DEEP);
+  check("a cosigner SHRINCS key past the deepest path Kern derives rejected",
+        run(descf("mr({pk([" FP "/87'/0'/0'/0]%s/<0;1>/*),and_v(v:shrincs([de"
+                  "adbeef/87'/0'/0'/0/1/2/3/4/5]<0;1>/*),pk([deadbeef/87'/0'/1'"
+                  "/0]%s/<0;1>/*))})",
+                  ours, other)) == VALIDATION_SHRINCS_PATH_TOO_DEEP);
+  check("a SHRINCS key at the deepest path Kern derives accepted",
+        run(descf("mr({pk([" FP "/87'/0'/0'/0]%s/<0;1>/*),and_v(v:shrincs([" FP
+                  "/87'/0'/0'/0/1/2/3/4]<0;1>/*),pk([deadbeef/87'/0'/1'/0]%s/"
+                  "<0;1>/*))})",
+                  ours, other)) == VALIDATION_SUCCESS);
+  registry_clear();
+  check("an mr() xpub that is not ours at its path rejected",
+        run(descf("mr({pk([" FP "/87'/0'/0'/0]%s/<0;1>/*),and_v(v:shrincs([" FP
+                  "/87'/0'/0'/0]<0;1>/*),pk([deadbeef/87'/0'/1'/0]%s/<0;1>/"
+                  "*))})",
+                  other, other)) == VALIDATION_XPUB_MISMATCH);
+  check("uppercase H in an mr() SHRINCS key rejected",
+        run(descf("mr({pk([" FP "/87'/0'/0'/0]%s/<0;1>/*),and_v(v:shrincs([" FP
+                  "/87H/0'/0'/0]<0;1>/*),pk([deadbeef/87'/0'/1'/0]%s/<0;1>/"
+                  "*))})",
+                  ours, other)) == VALIDATION_INVALID_HARDENED_NOTATION);
+  check("mr() rejections register nothing", registry_count() == 0);
+}
+
 static void test_network(void) {
   registry_clear();
   key_unload();
@@ -1429,6 +1524,7 @@ int main(void) {
   test_long_policy();
   test_musig();
   test_leaf_musig();
+  test_mr();
   test_network();
   test_dedup();
   test_persistent_registration();

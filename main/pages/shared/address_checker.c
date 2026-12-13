@@ -3,6 +3,7 @@
 #include "address_checker.h"
 #include "../../core/address_match.h"
 #include "../../core/registry.h"
+#include "../../core/shrincs_descriptor.h"
 #include "../../core/ss_whitelist.h"
 #include "../../core/wallet.h"
 #include "../../ui/dialog.h"
@@ -108,6 +109,12 @@ static void found_info_cb(void *user_data) {
     on_found();
 }
 
+static void unsupported_info_cb(void *user_data) {
+  (void)user_data;
+  if (on_not_found)
+    on_not_found();
+}
+
 static void not_found_confirm_cb(bool confirmed, void *user_data) {
   (void)user_data;
   if (confirmed) {
@@ -140,6 +147,13 @@ static void perform_sweep_deferred(lv_timer_t *timer) {
         on_not_found();
       return;
     }
+  }
+
+  if (reg_entry && shrincs_descriptor_has_derived_keys(reg_entry->desc)) {
+    dismiss_progress();
+    dialog_show_info("SHRINCS addresses", SHRINCS_ADDRESSES_MESSAGE,
+                     unsupported_info_cb, NULL, DIALOG_STYLE_FULLSCREEN);
+    return;
   }
 
   address_match_t match;

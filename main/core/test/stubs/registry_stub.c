@@ -43,6 +43,15 @@ bool key_get_fingerprint(unsigned char *fp) {
 }
 wallet_network_t wallet_get_network(void) { return WALLET_NETWORK_MAINNET; }
 
+// No mnemonic is loaded
+bool key_get_shrincs_public_key(const uint32_t *path, size_t path_depth,
+                                unsigned char *pubkey_out) {
+  (void)path;
+  (void)path_depth;
+  (void)pubkey_out;
+  return false;
+}
+
 esp_err_t storage_save_descriptor(storage_location_t loc, const char *id,
                                   const uint8_t *data, size_t len,
                                   storage_descriptor_format_t format) {

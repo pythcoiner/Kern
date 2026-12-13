@@ -8,6 +8,7 @@
 #include "key.h"
 #include "musig_leaves.h"
 #include "psbt_internal.h"
+#include "shrincs_descriptor.h"
 #include "silent_payments.h"
 #include "wallet.h"
 #include <esp_log.h>
@@ -478,7 +479,9 @@ uint32_t registry_wrapper_depth(registry_wrapper_t wrapper) {
 
 static bool script_id(const struct wally_descriptor *desc, uint8_t out[32]) {
   uint32_t num_paths = 0;
-  if (wally_descriptor_get_num_paths(desc, &num_paths) != WALLY_OK)
+  uint32_t features = 0;
+  if (wally_descriptor_get_num_paths(desc, &num_paths) != WALLY_OK ||
+      wally_descriptor_get_features(desc, &features) != WALLY_OK)
     return false;
   uint32_t groups =
       num_paths < SCRIPT_ID_MAX_GROUPS ? num_paths : SCRIPT_ID_MAX_GROUPS;
@@ -489,9 +492,13 @@ static bool script_id(const struct wally_descriptor *desc, uint8_t out[32]) {
     /* Depth 0 builds the inner script here before hashing it. */
     uint8_t spk[PSBT_MAX_INNER_SCRIPT_LEN];
     size_t written = 0;
-    if (wally_descriptor_to_script(desc, 0, 0, 0, mi, 0, 0, spk, sizeof(spk),
-                                   &written) != WALLY_OK ||
-        written > 34)
+    bool generated =
+        features & WALLY_MS_IS_SHRINCS
+            ? shrincs_descriptor_stand_in_script(desc, mi, 0, spk, sizeof(spk),
+                                                 &written)
+            : wally_descriptor_to_script(desc, 0, 0, 0, mi, 0, 0, spk,
+                                         sizeof(spk), &written) == WALLY_OK;
+    if (!generated || written > 34)
       return false;
     buf[len++] = (uint8_t)written;
     memcpy(buf + len, spk, written);
@@ -692,7 +699,7 @@ bool registry_own_key_path(const registry_own_key_t *key, uint32_t multi_index,
   return true;
 }
 
-/* Every key carrying `wallet_fp`, in key order. Keys past
+/* Every secp256k1 key carrying `wallet_fp`, in key order. Keys past
  * REGISTRY_MAX_OWN_KEYS, or whose path does not fit, cannot be matched to a
  * PSBT keypath; that fails closed. */
 static void collect_own_keys(registry_entry_t *e,
@@ -701,7 +708,8 @@ static void collect_own_keys(registry_entry_t *e,
   for (uint32_t i = 0; i < num_keys && e->num_own_keys < REGISTRY_MAX_OWN_KEYS;
        i++) {
     unsigned char kfp[BIP32_KEY_FINGERPRINT_LEN];
-    if (wally_descriptor_get_key_origin_fingerprint(e->desc, i, kfp,
+    if (descriptor_key_is_shrincs(e->desc, i) ||
+        wally_descriptor_get_key_origin_fingerprint(e->desc, i, kfp,
                                                     sizeof(kfp)) != WALLY_OK ||
         memcmp(kfp, wallet_fp, sizeof(kfp)) != 0)
       continue;

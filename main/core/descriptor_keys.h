@@ -28,8 +28,12 @@ descriptor_key_is_musig(const struct wally_descriptor *desc, uint32_t index);
 KERN_WARN_UNUSED_RESULT size_t descriptor_key_musig_participants(
     const struct wally_descriptor *desc, uint32_t index);
 
-/* The first key whose origin fingerprint is `fingerprint`, a musig()
- * participant included, in key expression order. */
+/* A SHRINCS key (bip-hashcover-descriptors.md), definite or derived. */
+KERN_WARN_UNUSED_RESULT bool
+descriptor_key_is_shrincs(const struct wally_descriptor *desc, uint32_t index);
+
+/* The first secp256k1 key whose origin fingerprint is `fingerprint`, a
+ * musig() participant included, in key expression order. */
 KERN_WARN_UNUSED_RESULT bool
 descriptor_key_find(const struct wally_descriptor *desc,
                     const unsigned char *fingerprint,
@@ -60,7 +64,8 @@ descriptor_key_string_alloc(const struct wally_descriptor *desc,
 
 /* The derivation steps after key `ref` at tuple position `multi_index` and
  * child `child_num`: a participant's own path, else the key expression's, a
- * musig()'s path after its participants. None for a key without a path. */
+ * musig()'s path after its participants. None for a key without a path.
+ * False past `max_steps` steps. */
 KERN_WARN_UNUSED_RESULT bool
 descriptor_key_child_steps(const struct wally_descriptor *desc,
                            descriptor_key_ref_t ref, uint32_t multi_index,

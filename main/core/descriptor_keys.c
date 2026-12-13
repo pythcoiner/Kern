@@ -70,6 +70,14 @@ static char *wally_string_alloc(const char *text, size_t len) {
   return copy;
 }
 
+bool descriptor_key_is_shrincs(const struct wally_descriptor *desc,
+                               uint32_t index) {
+  uint32_t features = 0;
+  return wally_descriptor_get_key_features(desc, index, &features) ==
+             WALLY_OK &&
+         (features & WALLY_MS_IS_SHRINCS);
+}
+
 bool descriptor_key_is_musig(const struct wally_descriptor *desc,
                              uint32_t index) {
   return is_native_musig(desc, index) || leaf_expression(desc, index);
@@ -166,7 +174,8 @@ bool descriptor_key_find(const struct wally_descriptor *desc,
     descriptor_key_ref_t ref = {.index = i,
                                 .participant = DESCRIPTOR_KEY_NOT_MUSIG};
     size_t participants = descriptor_key_musig_participants(desc, i);
-    if (participants == 0 && key_has_fingerprint(desc, ref, fingerprint)) {
+    if (participants == 0 && !descriptor_key_is_shrincs(desc, i) &&
+        key_has_fingerprint(desc, ref, fingerprint)) {
       *ref_out = ref;
       return true;
     }
@@ -257,9 +266,10 @@ bool descriptor_key_child_steps(const struct wally_descriptor *desc,
       path++;
   }
   bool ok = !path || path[0] == '\0' ||
-            bip32_path_from_str_n(path, strlen(path), child_num, multi_index,
-                                  CHILD_PATH_FLAGS, steps, max_steps,
-                                  steps_len) == WALLY_OK;
+            (bip32_path_from_str_n(path, strlen(path), child_num, multi_index,
+                                   CHILD_PATH_FLAGS, steps, max_steps,
+                                   steps_len) == WALLY_OK &&
+             *steps_len <= max_steps);
   wally_free_string(text);
   return ok;
 }

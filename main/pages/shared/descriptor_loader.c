@@ -62,13 +62,13 @@ bool descriptor_loader_show_error(
     return true;
 
   case VALIDATION_UNSUPPORTED_MINISCRIPT:
-    dialog_show_error_timeout("Only wsh() and tr() miniscript is supported",
-                              NULL, 3000);
+    dialog_show_error_timeout(
+        "Only wsh(), tr() and mr() miniscript is supported", NULL, 3000);
     return true;
 
   case VALIDATION_UNSUPPORTED_TOP_LEVEL:
-    dialog_show_error_timeout("Descriptor type not supported (use sh, wsh or "
-                              "tr)",
+    dialog_show_error_timeout("Descriptor type not supported (use sh, wsh, tr "
+                              "or mr)",
                               NULL, 3000);
     return true;
 
@@ -92,6 +92,11 @@ bool descriptor_loader_show_error(
   case VALIDATION_UNSUPPORTED_KEY_ORIGIN:
     dialog_show_error_timeout("Your key's derivation path is not supported",
                               NULL, 3000);
+    return true;
+
+  case VALIDATION_SHRINCS_PATH_TOO_DEEP:
+    dialog_show_error_timeout("SHRINCS key derivation path too deep", NULL,
+                              3000);
     return true;
 
   case VALIDATION_TR_INTERNAL_NOT_UNSPENDABLE:
@@ -617,10 +622,10 @@ static void show_descriptor_info(const descriptor_info_t *info,
                      LV_COORD_MAX, LV_TEXT_FLAG_NONE);
     int32_t indent = prefix_size.x;
 
-    // Derivation + xpub rows. A bare fixed key (e.g. a NUMS taproot key-path)
-    // has no xpub/derivation — skip the otherwise-blank rows; the note below
-    // explains it instead.
-    if (info->keys[i].xpub[0] != '\0') {
+    // Derivation + xpub rows, a SHRINCS key's derivation and kind. A bare
+    // fixed key (e.g. a NUMS taproot key-path) has no xpub/derivation: skip
+    // the otherwise-blank rows; the note below explains it instead.
+    if (info->keys[i].xpub[0] != '\0' || info->keys[i].shrincs) {
       // Derivation path row (indented), hardened marks shown as 'h'
       char deriv[64];
       strncpy(deriv, info->keys[i].derivation, sizeof(deriv) - 1);
@@ -634,7 +639,8 @@ static void show_descriptor_info(const descriptor_info_t *info,
 
       // Xpub (indented), middle-cropped to fill the remaining width.
       ui_text_fit_t xpub_fit = ui_text_fit_middle(
-          info->keys[i].xpub, theme_font_small(), scroll_w - indent);
+          info->keys[i].shrincs ? "SHRINCS key" : info->keys[i].xpub,
+          theme_font_small(), scroll_w - indent);
       lv_obj_t *xpub_row = ui_text_fit_row_create(
           scroll, &xpub_fit, theme_font_small(), scroll_w, secondary_color());
       lv_obj_set_style_pad_left(xpub_row, indent, 0);

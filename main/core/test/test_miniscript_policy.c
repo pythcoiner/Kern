@@ -309,6 +309,32 @@ static void test_thresh_combinator_child(void) {
                    "AAA");
 }
 
+/* A derived SHRINCS key is its origin: the same origin at another child path
+ * is the same key. */
+static void test_policy_shrincs(void) {
+  const char *mr =
+      "mr({and_v(v:shrincs([73C5DA0A/87h/0h/0h/0]<0;1>/*),pk([00000000/86'/0'/"
+      "0']" XPUB_86 "/<0;1>/*)),multi_shrincs(1,[73c5da0a/87'/0'/0'/0]<2;3>/*,"
+      "[deadbeef/87'/0'/0'/0]<0;1>/*,[deadbeef/87'/0'/0'/0/0/0]"
+      "111111111111111111111111111111111111111111111111111111111111111111111111"
+      "111111111111111111111111)})";
+  check_policy_string("policy string: SHRINCS keys by origin", mr,
+                      "mr({and_v(v:shrincs(A),pk(B)),multi_shrincs(1,A,C,D)})");
+  check_key_tokens("view: mr() keys only", mr, "ABACD");
+  TEST("indent: mr() and multi_shrincs");
+  char *indented = miniscript_policy_indent(
+      "mr({and_v(v:shrincs(A),pk(B)),multi_shrincs(1,A,C,D)})", 25);
+  const char *expected = "mr(\n {and_v(\n  v:shrincs(A),\n  pk(B)),\n "
+                         "multi_shrincs(1,A,C,D)})";
+  if (indented && strcmp(indented, expected) == 0) {
+    PASS();
+  } else {
+    printf("\n--- got ---\n%s\n", indented ? indented : "(null)");
+    FAIL("mismatch");
+  }
+  free(indented);
+}
+
 static void test_is_miniscript(void) {
   TEST("is_miniscript: wsh(or_d) true, wsh(sortedmulti) false");
   struct wally_descriptor *ms =
@@ -518,6 +544,7 @@ int main(void) {
   test_thresh_combinator_child();
   test_policy_compressed_tr_keys();
   test_policy_hash_equal_to_key();
+  test_policy_shrincs();
   test_is_miniscript();
   test_view();
   test_timelock_notes();

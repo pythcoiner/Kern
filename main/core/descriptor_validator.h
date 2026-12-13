@@ -32,8 +32,8 @@ typedef enum {
    * '\'' and 'h' are accepted; coordinators emitting 'H' must be reconfigured.
    */
   VALIDATION_INVALID_HARDENED_NOTATION,
-  /* Descriptor contains miniscript that is not wrapped in a plain wsh() or
-   * tr() (no sh(wsh()) wrapping, no bare miniscript). */
+  /* Descriptor contains miniscript that is not wrapped in a plain wsh(), tr()
+   * or mr() (no sh(wsh()) wrapping, no bare miniscript). */
   VALIDATION_UNSUPPORTED_MINISCRIPT,
   /* Descriptor has an sh()/wsh() inner script over PSBT_MAX_INNER_SCRIPT_LEN
    * (520) bytes, e.g. more than 15 multi()/sortedmulti() keys. Without this
@@ -56,7 +56,10 @@ typedef enum {
    * MAX_KEYPATH_ORIGIN_DEPTH steps deep; the others may be up to
    * KEY_MAX_DERIVATION_DEPTH steps. */
   VALIDATION_UNSUPPORTED_KEY_ORIGIN,
-  /* Top level is not pkh(), wpkh(), sh(), wsh() or tr(): a bare multi(),
+  /* An mr() SHRINCS key, ours or not, more than KEY_MAX_DERIVATION_DEPTH steps
+   * deep at an address: Kern generates no script for it. */
+  VALIDATION_SHRINCS_PATH_TOO_DEEP,
+  /* Top level is not pkh(), wpkh(), sh(), wsh(), tr() or mr(): a bare multi(),
    * sortedmulti() or pk() parses but has no address, and its scriptPubKey is
    * longer than signing reads. */
   VALIDATION_UNSUPPORTED_TOP_LEVEL,
@@ -109,6 +112,8 @@ typedef struct {
     char fingerprint_hex[9];
     char xpub[113];
     char derivation[64];
+    /* A SHRINCS key: no xpub, ours by its fingerprint */
+    bool shrincs;
   } keys[DESCRIPTOR_INFO_MAX_KEYS];
   /* Miniscript only: descriptor with key expressions replaced by their
    * letter IDs (A, B, ...), freed by the validator when the flow ends. NULL
@@ -116,8 +121,8 @@ typedef struct {
   char *policy;
   /* tr() only: classification of the taproot internal (key-path) key. */
   tr_keypath_class_t tr_keypath;
-  /* Outer script: "pkh", "wpkh", "sh(wpkh)", "sh", "sh(wsh)", "wsh" or "tr";
-   * NULL if none of these. */
+  /* Outer script: "pkh", "wpkh", "sh(wpkh)", "sh", "sh(wsh)", "wsh", "tr" or
+   * "mr"; NULL if none of these. */
   const char *script_type;
   /* Participants of the musig() keys, 0 without any. */
   uint32_t musig_participants;
@@ -197,9 +202,11 @@ void descriptor_validate_and_load_watch_only(
  * (VALIDATION_TOO_MANY_KEYS) and an unprovable taproot internal key. Then
  * every key carrying our fingerprint must be ours by key material: an xpub
  * matches our key's pub_key and chain_code at its parsed origin, a raw key
- * our public key at its origin, which is its full path (x-only in tr()).
- * The first such key, which registry_add_parsed() records as the registry's
- * own key, must be an xpub 1 to MAX_KEYPATH_ORIGIN_DEPTH steps deep
+ * our public key at its origin, which is its full path (x-only in tr()), and
+ * a SHRINCS key is ours by fingerprint, at a path of at most
+ * KEY_MAX_DERIVATION_DEPTH steps. The first secp256k1 one, which
+ * registry_add_parsed() records as the registry's own key, must be an xpub 1
+ * to MAX_KEYPATH_ORIGIN_DEPTH steps deep
  * (VALIDATION_UNSUPPORTED_KEY_ORIGIN otherwise). Requires a loaded key. On
  * success *key_index_out (optional) receives that first key's index. */
 KERN_WARN_UNUSED_RESULT descriptor_validation_result_t

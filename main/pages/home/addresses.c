@@ -3,6 +3,7 @@
 #include "addresses.h"
 #include "../../core/descriptor_branch.h"
 #include "../../core/registry.h"
+#include "../../core/shrincs_descriptor.h"
 #include "../../core/ss_whitelist.h"
 #include "../../core/storage.h"
 #include "../../core/wallet.h"
@@ -244,6 +245,17 @@ static void refresh_address_list(void) {
     if (!reg_entry)
       return;
   }
+
+  if (reg_entry && shrincs_descriptor_has_derived_keys(reg_entry->desc)) {
+    lv_obj_t *label = theme_create_label(s.address_list_container,
+                                         SHRINCS_ADDRESSES_MESSAGE, false);
+    lv_obj_set_width(label, LV_PCT(100));
+    lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+    lv_obj_add_state(s.prev_button, LV_STATE_DISABLED);
+    lv_obj_add_state(s.next_button, LV_STATE_DISABLED);
+    return;
+  }
+  lv_obj_clear_state(s.next_button, LV_STATE_DISABLED);
 
   uint32_t mp = (reg_entry && reg_entry->num_paths > 1) ? chain : 0;
   if (reg_entry &&

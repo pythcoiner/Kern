@@ -19,6 +19,7 @@
 #include "miniscript_policy.h"
 #include "psbt_internal.h"
 #include "registry.h"
+#include "shrincs_descriptor.h"
 #include "ss_whitelist.h"
 #include "storage.h"
 
@@ -176,13 +177,13 @@ static bool descriptor_has_private_key(const struct wally_descriptor *desc) {
 }
 
 // Top-level shapes Kern signs and shows addresses for. Miniscript is supported
-// wrapped in a plain wsh() (segwit v0) or tr() (taproot script-path); bare
-// miniscript and other wrappers are rejected, and so are bare multi(),
-// sortedmulti(), pk() and other descriptors without an address.
+// wrapped in a plain wsh() (segwit v0), tr() (taproot script-path) or mr()
+// (P2MR); bare miniscript and other wrappers are rejected, and so are bare
+// multi(), sortedmulti(), pk() and other descriptors without an address.
 static descriptor_validation_result_t
 check_top_level(const struct wally_descriptor *desc) {
-  static const char *const supported[] = {"pkh(", "wpkh(", "sh(", "wsh(",
-                                          "tr("};
+  static const char *const supported[] = {"pkh(", "wpkh(", "sh(",
+                                          "wsh(", "tr(",   "mr("};
   char *canon = NULL;
   if (wally_descriptor_canonicalize(desc, WALLY_MS_CANONICAL_NO_CHECKSUM,
                                     &canon) != WALLY_OK ||
@@ -192,8 +193,9 @@ check_top_level(const struct wally_descriptor *desc) {
   for (size_t i = 0; i < sizeof(supported) / sizeof(supported[0]); i++)
     if (strncmp(canon, supported[i], strlen(supported[i])) == 0)
       known = true;
-  bool miniscript_wrapper =
-      strncmp(canon, "wsh(", 4) == 0 || strncmp(canon, "tr(", 3) == 0;
+  bool miniscript_wrapper = strncmp(canon, "wsh(", 4) == 0 ||
+                            strncmp(canon, "tr(", 3) == 0 ||
+                            strncmp(canon, "mr(", 3) == 0;
   wally_free_string(canon);
   if (miniscript_policy_is_miniscript(desc) && !miniscript_wrapper)
     return VALIDATION_UNSUPPORTED_MINISCRIPT;
@@ -205,11 +207,18 @@ check_top_level(const struct wally_descriptor *desc) {
 // bytes. libwally reports a too-small buffer as WALLY_OK with written > len,
 // so trial-generating the innermost script, as claim_regenerate does, into a
 // 520-byte buffer rejects larger inner scripts at load time instead of at
-// signing time.
+// signing time. SHRINCS keys only go in mr(), which has no inner script: its
+// leaves generate with stand-ins for the keys.
 static bool
 descriptor_scripts_are_generatable(const struct wally_descriptor *desc) {
   uint8_t work[PSBT_MAX_INNER_SCRIPT_LEN];
   size_t written = 0;
+  uint32_t features = 0;
+  if (wally_descriptor_get_features(desc, &features) != WALLY_OK)
+    return false;
+  if (features & WALLY_MS_IS_SHRINCS)
+    return shrincs_descriptor_stand_in_script(desc, 0, 0, work, sizeof(work),
+                                              &written);
   uint32_t depth = registry_wrapper_depth(registry_descriptor_wrapper(desc));
   return wally_descriptor_to_script(desc, depth, 0, 0, 0, 0, 0, work,
                                     sizeof(work), &written) == WALLY_OK &&
@@ -325,7 +334,7 @@ static bool tr_internal_key_has_origin(struct wally_descriptor *descriptor) {
  * bypass. Structural check; independent of whether the wallet holds a key. */
 static bool
 tr_internal_keypath_unprovable(struct wally_descriptor *descriptor) {
-  if (!tr_has_script_tree(descriptor))
+  if (!descriptor_is_tr(descriptor) || !tr_has_script_tree(descriptor))
     return false;
   if (tr_internal_key_has_origin(descriptor))
     return false;
@@ -367,6 +376,7 @@ static const char *descriptor_script_type(struct wally_descriptor *descriptor) {
       {"wsh(", "wsh"},
       {"pkh(", "pkh"},
       {"tr(", "tr"},
+      {"mr(", "mr"},
   };
   char *canon = NULL;
   if (wally_descriptor_canonicalize(descriptor, WALLY_MS_CANONICAL_NO_CHECKSUM,
@@ -466,6 +476,7 @@ bool descriptor_info_extract(struct wally_descriptor *descriptor,
       extract_musig_key_info(descriptor, e, k, info);
       continue;
     }
+    info->keys[k].shrincs = descriptor_key_is_shrincs(descriptor, e);
 
     // Fingerprint
     unsigned char fp[BIP32_KEY_FINGERPRINT_LEN];
@@ -662,6 +673,8 @@ static_checks(struct wally_descriptor *descriptor) {
   descriptor_validation_result_t top = check_top_level(descriptor);
   if (top != VALIDATION_SUCCESS)
     return top;
+  if (!shrincs_descriptor_paths_fit(descriptor))
+    return VALIDATION_SHRINCS_PATH_TOO_DEEP;
   if (!descriptor_scripts_are_generatable(descriptor))
     return VALIDATION_UNSUPPORTED_SCRIPT;
   uint8_t letters[MINISCRIPT_POLICY_MAX_KEY_EXPRS];
@@ -746,7 +759,9 @@ verify_own_key(const struct wally_descriptor *descriptor,
 }
 
 /* Verify every key carrying our fingerprint, musig() participants included,
- * not just the first: the UI shows each of them as the wallet's. */
+ * not just the first: the UI shows each of them as the wallet's. A SHRINCS
+ * key has no public derivation to check it against: it is ours by its
+ * fingerprint, at a path the script check already derived. */
 static descriptor_validation_result_t
 verify_own_keys(const struct wally_descriptor *descriptor) {
   unsigned char wallet_fp[BIP32_KEY_FINGERPRINT_LEN];
@@ -765,6 +780,8 @@ verify_own_keys(const struct wally_descriptor *descriptor) {
         ref.participant = p;
       if (!descriptor_key_origin_fingerprint(descriptor, ref, fp) ||
           memcmp(fp, wallet_fp, sizeof(fp)) != 0)
+        continue;
+      if (!participants && descriptor_key_is_shrincs(descriptor, i))
         continue;
       descriptor_validation_result_t result =
           verify_own_key(descriptor, ref, first);
