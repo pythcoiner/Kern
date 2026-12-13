@@ -54,4 +54,5 @@ test_sp_psbt
 test_musig_psbt
 test_nonce_cache
 test_shrincs_state
+test_shrincs_migrate
 kern_bip_nonces_cache/

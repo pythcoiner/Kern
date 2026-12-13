@@ -2,6 +2,7 @@
 #define SHRINCS_STATE_H
 
 #include "../utils/attributes.h"
+#include "key.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -22,8 +23,18 @@
  *    || path as big-endian u32), u16 next unused counter, 256 once exhausted.
  * The IDs are key_get_shrincs_mnemonic_id and key_get_shrincs_seed_id. */
 
+/* A counter record of the loaded mnemonic: the ID its name holds, then its
+ * counter */
+typedef struct {
+  unsigned char id[KEY_SHRINCS_ID_LEN];
+  uint16_t counter;
+} shrincs_state_counter_t;
+
 /* Records the loaded mnemonic as generated on this device. */
 KERN_WARN_UNUSED_RESULT bool shrincs_state_mark_generated(void);
+
+/* Whether the loaded mnemonic is recorded as generated on this device. */
+KERN_WARN_UNUSED_RESULT bool shrincs_state_is_generated(void);
 
 /* Creates the counter record of the key at `path` of the loaded seed at 0,
  * when it has none. An existing record is kept as is. */
@@ -36,6 +47,20 @@ KERN_WARN_UNUSED_RESULT bool shrincs_state_issue(const uint32_t *path,
 KERN_WARN_UNUSED_RESULT bool shrincs_state_reserve(const uint32_t *path,
                                                    size_t path_depth,
                                                    uint16_t *counter_out);
+
+/* Every counter record of the loaded mnemonic, of every passphrase, in
+ * `*counters_out` from malloc() or NULL when there is none. */
+KERN_WARN_UNUSED_RESULT bool
+shrincs_state_list(shrincs_state_counter_t **counters_out, size_t *count_out);
+
+/* Deletes the generated record and every counter record of the loaded
+ * mnemonic. */
+KERN_WARN_UNUSED_RESULT bool shrincs_state_erase_mnemonic(void);
+
+/* Writes `counters` as counter records of the loaded mnemonic, keeping the
+ * larger value where a record exists. */
+KERN_WARN_UNUSED_RESULT bool
+shrincs_state_merge(const shrincs_state_counter_t *counters, size_t count);
 
 /* Deletes every SHRINCS state record, of every mnemonic. */
 KERN_WARN_UNUSED_RESULT bool shrincs_state_erase_all(void);

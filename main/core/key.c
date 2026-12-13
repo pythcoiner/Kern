@@ -23,6 +23,7 @@ static const char *TAG = "key";
 #define KEY_SHRINCS_K_LEN 32
 #define KEY_SHRINCS_MNEMONIC_ID_TAG "kern/shrincs/mnemonic"
 #define KEY_SHRINCS_SEED_ID_TAG "kern/shrincs/seed"
+#define KEY_SHRINCS_MIGRATE_TAG "kern/shrincs/migrate"
 
 static struct ext_key *master_key = NULL;
 static unsigned char fingerprint[BIP32_KEY_FINGERPRINT_LEN];
@@ -566,4 +567,28 @@ bool key_get_shrincs_mnemonic_id(unsigned char id_out[KEY_SHRINCS_ID_LEN]) {
 bool key_get_shrincs_seed_id(unsigned char id_out[KEY_SHRINCS_ID_LEN]) {
   return key_loaded && shrincs_id(KEY_SHRINCS_SEED_ID_TAG, shrincs_root,
                                   KEY_SHRINCS_NODE_LEN, id_out);
+}
+
+bool key_shrincs_migration_key(
+    const unsigned char ecdh_secret[KEY_SHRINCS_ECDH_SECRET_LEN],
+    unsigned char key_out[KEY_SHRINCS_MIGRATION_KEY_LEN]) {
+  if (!key_loaded || !ecdh_secret || !key_out)
+    return false;
+  unsigned char
+      preimage[sizeof(KEY_SHRINCS_MIGRATE_TAG) - 1 + BIP39_ENTROPY_MAX_LEN];
+  unsigned char mnemonic_key[SHA256_LEN];
+  size_t tag_len = sizeof(KEY_SHRINCS_MIGRATE_TAG) - 1;
+  size_t entropy_len = 0;
+  memcpy(preimage, KEY_SHRINCS_MIGRATE_TAG, tag_len);
+  bool ok = kern_bip39_mnemonic_to_bytes(
+                NULL, stored_mnemonic, preimage + tag_len,
+                BIP39_ENTROPY_MAX_LEN, &entropy_len) == WALLY_OK &&
+            wally_sha256(preimage, tag_len + entropy_len, mnemonic_key,
+                         sizeof(mnemonic_key)) == WALLY_OK &&
+            wally_hmac_sha256(mnemonic_key, sizeof(mnemonic_key), ecdh_secret,
+                              KEY_SHRINCS_ECDH_SECRET_LEN, key_out,
+                              KEY_SHRINCS_MIGRATION_KEY_LEN) == WALLY_OK;
+  secure_memzero(preimage, sizeof(preimage));
+  secure_memzero(mnemonic_key, sizeof(mnemonic_key));
+  return ok;
 }

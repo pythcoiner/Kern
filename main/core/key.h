@@ -13,6 +13,9 @@
 #define KEY_SHRINCS_NODE_LEN 64
 /* The SHRINCS state identities of a mnemonic and of a seed */
 #define KEY_SHRINCS_ID_LEN 7
+/* The ECDH secret and the key of a SHRINCS state migration */
+#define KEY_SHRINCS_ECDH_SECRET_LEN 32
+#define KEY_SHRINCS_MIGRATION_KEY_LEN 32
 
 KERN_WARN_UNUSED_RESULT bool key_is_loaded(void);
 /* Owned mnemonic/private-key allocations require internal RAM on firmware.
@@ -124,5 +127,11 @@ key_get_shrincs_mnemonic_id(unsigned char id_out[KEY_SHRINCS_ID_LEN]);
  * loaded. */
 KERN_WARN_UNUSED_RESULT bool
 key_get_shrincs_seed_id(unsigned char id_out[KEY_SHRINCS_ID_LEN]);
+/* The AES-256 key of a SHRINCS state migration: HMAC-SHA256 keyed with
+ * SHA-256("kern/shrincs/migrate" || BIP-39 entropy) of the loaded mnemonic, of
+ * `ecdh_secret`. False when no mnemonic is loaded. */
+KERN_WARN_UNUSED_RESULT bool key_shrincs_migration_key(
+    const unsigned char ecdh_secret[KEY_SHRINCS_ECDH_SECRET_LEN],
+    unsigned char key_out[KEY_SHRINCS_MIGRATION_KEY_LEN]);
 
 #endif // KEY_H

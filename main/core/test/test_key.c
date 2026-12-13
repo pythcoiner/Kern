@@ -772,6 +772,27 @@ static void test_shrincs_state_ids(void) {
   key_unload();
 }
 
+static void test_shrincs_migration_key(void) {
+  unsigned char secret[KEY_SHRINCS_ECDH_SECRET_LEN];
+  unsigned char key[KEY_SHRINCS_MIGRATION_KEY_LEN];
+  for (size_t i = 0; i < sizeof(secret); i++)
+    secret[i] = (unsigned char)(i + 1);
+  key_unload();
+  check("SHRINCS migration key: none without a mnemonic",
+        !key_shrincs_migration_key(secret, key));
+  const char *expected =
+      "40dc21325c7e516bc58a534c5d18ce83e30447f6b692074c2f91b55a55e866a7";
+  check("SHRINCS migration key of the test mnemonic",
+        key_load_from_mnemonic(TEST_MNEMONIC, "", false) &&
+            key_shrincs_migration_key(secret, key) &&
+            hex_is(key, sizeof(key), expected));
+  check("SHRINCS migration key with a passphrase: the same",
+        key_load_from_mnemonic(TEST_MNEMONIC, "TREZOR", false) &&
+            key_shrincs_migration_key(secret, key) &&
+            hex_is(key, sizeof(key), expected));
+  key_unload();
+}
+
 static void other_free(void *p) { free(p); }
 
 /* Secret operations rely on libwally's free_fn releasing kern_secret_alloc
@@ -893,6 +914,7 @@ int main(void) {
   test_shrincs_loaded_keys();
   test_shrincs_root_wiped_on_unload();
   test_shrincs_state_ids();
+  test_shrincs_migration_key();
   printf("\nResults: %d passed, %d failed\n", tests_run - tests_failed,
          tests_failed);
   return tests_failed == 0 ? 0 : 1;

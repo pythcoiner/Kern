@@ -4,6 +4,7 @@
 #include <nvs.h>
 #include <shrincs.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wally_core.h>
 #include <wally_crypto.h>
@@ -15,11 +16,30 @@ static const char *TAG = "shrincs_state";
 /* a prefix character, then the hex of an ID */
 #define ID_NAME_LEN (1 + 2 * KEY_SHRINCS_ID_LEN)
 
+static const char HEX_DIGITS[] = "0123456789abcdef";
+
 static void id_name(char prefix, const unsigned char id[KEY_SHRINCS_ID_LEN],
                     char name_out[ID_NAME_LEN + 1]) {
   name_out[0] = prefix;
   for (int i = 0; i < KEY_SHRINCS_ID_LEN; i++)
     sprintf(name_out + 1 + 2 * i, "%02x", id[i]);
+}
+
+/* Whether `name` is `prefix` then the hex of an ID, written to `id_out` when
+ * set */
+static bool parse_id_name(const char *name, char prefix,
+                          unsigned char id_out[KEY_SHRINCS_ID_LEN]) {
+  if (name[0] != prefix || strlen(name) != ID_NAME_LEN)
+    return false;
+  for (int i = 0; i < 2 * KEY_SHRINCS_ID_LEN; i++) {
+    const char *digit = strchr(HEX_DIGITS, name[1 + i]);
+    if (!digit)
+      return false;
+    unsigned char nibble = (unsigned char)(digit - HEX_DIGITS);
+    if (id_out)
+      id_out[i / 2] = i % 2 ? id_out[i / 2] | nibble : nibble << 4;
+  }
+  return true;
 }
 
 static bool mnemonic_name(char prefix, char name_out[ID_NAME_LEN + 1]) {
@@ -52,7 +72,7 @@ static bool counter_name(const uint32_t *path, size_t path_depth,
   return true;
 }
 
-static bool is_generated(void) {
+bool shrincs_state_is_generated(void) {
   char name[ID_NAME_LEN + 1];
   nvs_handle_t nvs;
   uint8_t generated = 0;
@@ -113,7 +133,7 @@ bool shrincs_state_reserve(const uint32_t *path, size_t path_depth,
   char ns[ID_NAME_LEN + 1], key[ID_NAME_LEN + 1];
   nvs_handle_t nvs;
   uint16_t counter;
-  if (!counter_out || !is_generated() ||
+  if (!counter_out || !shrincs_state_is_generated() ||
       !counter_names(path, path_depth, ns, key) ||
       !read_counter(ns, key, &counter) || counter >= SHRINCS_STATEFUL_COUNT ||
       nvs_open(ns, NVS_READWRITE, &nvs) != ESP_OK)
@@ -128,14 +148,7 @@ bool shrincs_state_reserve(const uint32_t *path, size_t path_depth,
 
 /* "shrincs_gen", or "s" + the hex of a mnemonic ID */
 static bool is_state_namespace(const char *ns) {
-  if (strcmp(ns, GENERATED_NAMESPACE) == 0)
-    return true;
-  if (ns[0] != 's' || strlen(ns) != ID_NAME_LEN)
-    return false;
-  for (int i = 1; i < ID_NAME_LEN; i++)
-    if (!strchr("0123456789abcdef", ns[i]))
-      return false;
-  return true;
+  return strcmp(ns, GENERATED_NAMESPACE) == 0 || parse_id_name(ns, 's', NULL);
 }
 
 /* ESP_OK with the first namespace of state left in NVS, ESP_ERR_NVS_NOT_FOUND
@@ -173,4 +186,90 @@ bool shrincs_state_erase_all(void) {
     }
   }
   return err == ESP_ERR_NVS_NOT_FOUND;
+}
+
+bool shrincs_state_list(shrincs_state_counter_t **counters_out,
+                        size_t *count_out) {
+  char ns[ID_NAME_LEN + 1];
+  nvs_handle_t nvs;
+  if (!counters_out || !count_out || !mnemonic_name('s', ns))
+    return false;
+  *counters_out = NULL;
+  *count_out = 0;
+  esp_err_t err = nvs_open(ns, NVS_READONLY, &nvs);
+  if (err == ESP_ERR_NVS_NOT_FOUND)
+    return true;
+  if (err != ESP_OK)
+    return false;
+
+  shrincs_state_counter_t *counters = NULL;
+  size_t count = 0;
+  nvs_iterator_t it = NULL;
+  bool ok = true;
+  err = nvs_entry_find(NVS_DEFAULT_PART_NAME, ns, NVS_TYPE_ANY, &it);
+  while (ok && err == ESP_OK) {
+    nvs_entry_info_t info;
+    shrincs_state_counter_t *grown =
+        realloc(counters, (count + 1) * sizeof(*counters));
+    if (grown)
+      counters = grown;
+    ok = grown && nvs_entry_info(it, &info) == ESP_OK &&
+         parse_id_name(info.key, 'c', counters[count].id) &&
+         nvs_get_u16(nvs, info.key, &counters[count].counter) == ESP_OK;
+    if (ok) {
+      count++;
+      err = nvs_entry_next(&it);
+    }
+  }
+  nvs_release_iterator(it);
+  nvs_close(nvs);
+  if (!ok || err != ESP_ERR_NVS_NOT_FOUND) {
+    free(counters);
+    return false;
+  }
+  *counters_out = counters;
+  *count_out = count;
+  return true;
+}
+
+bool shrincs_state_erase_mnemonic(void) {
+  char generated[ID_NAME_LEN + 1], ns[ID_NAME_LEN + 1];
+  nvs_handle_t nvs;
+  if (!mnemonic_name('g', generated) || !mnemonic_name('s', ns))
+    return false;
+  /* The generated record first: counters left without it sign stateless,
+   * while it left without counters would let a key be issued again at 0 */
+  if (nvs_open(GENERATED_NAMESPACE, NVS_READWRITE, &nvs) != ESP_OK)
+    return false;
+  esp_err_t err = nvs_erase_key(nvs, generated);
+  bool ok = (err == ESP_OK || err == ESP_ERR_NVS_NOT_FOUND) &&
+            nvs_commit(nvs) == ESP_OK;
+  nvs_close(nvs);
+  if (!ok || nvs_open(ns, NVS_READWRITE, &nvs) != ESP_OK)
+    return false;
+  ok = nvs_erase_all(nvs) == ESP_OK && nvs_commit(nvs) == ESP_OK;
+  nvs_close(nvs);
+  return ok;
+}
+
+bool shrincs_state_merge(const shrincs_state_counter_t *counters,
+                         size_t count) {
+  char ns[ID_NAME_LEN + 1], key[ID_NAME_LEN + 1];
+  nvs_handle_t nvs;
+  if ((!counters && count > 0) || !mnemonic_name('s', ns) ||
+      nvs_open(ns, NVS_READWRITE, &nvs) != ESP_OK)
+    return false;
+  bool ok = true;
+  for (size_t i = 0; ok && i < count; i++) {
+    uint16_t stored;
+    id_name('c', counters[i].id, key);
+    esp_err_t err = nvs_get_u16(nvs, key, &stored);
+    if (err == ESP_OK && stored >= counters[i].counter)
+      continue;
+    ok = (err == ESP_OK || err == ESP_ERR_NVS_NOT_FOUND) &&
+         nvs_set_u16(nvs, key, counters[i].counter) == ESP_OK;
+  }
+  ok = ok && nvs_commit(nvs) == ESP_OK;
+  nvs_close(nvs);
+  return ok;
 }

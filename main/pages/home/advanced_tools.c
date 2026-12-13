@@ -1,9 +1,13 @@
 #include "advanced_tools.h"
+#include "../../core/shrincs_state.h"
+#include "../../ui/dialog.h"
 #include "../../ui/menu.h"
 #include "../../ui/nav.h"
 #include "../../ui/theme_widgets.h"
 #include "../../utils/session_cleanup.h"
 #include "bip85.h"
+#include "shrincs_migrate_state.h"
+#include "shrincs_receive_state.h"
 #include <lvgl.h>
 #include <string.h>
 
@@ -28,6 +32,23 @@ static const ui_page_ops_t bip85_ops = {
 
 static void bip85_cb(void) { ui_nav_push(&bip85_ops, NULL); }
 
+UI_NAV_SIMPLE_OPS(shrincs_migrate_ops, shrincs_migrate_state_page);
+UI_NAV_SIMPLE_OPS(shrincs_receive_ops, shrincs_receive_state_page);
+
+static void shrincs_migrate_cb(void) {
+  if (!shrincs_state_is_generated()) {
+    dialog_show_error_timeout("This mnemonic was not generated on this device: "
+                              "it has no SHRINCS state to migrate",
+                              NULL, 0);
+    return;
+  }
+  ui_nav_push(&shrincs_migrate_ops, NULL);
+}
+
+static void shrincs_receive_cb(void) {
+  ui_nav_push(&shrincs_receive_ops, NULL);
+}
+
 static void back_cb(void) {
   void (*callback)(void) = s.return_callback;
   advanced_tools_page_hide();
@@ -51,6 +72,8 @@ void advanced_tools_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
   }
 
   ui_menu_add_entry(s.menu, "Derive BIP85>BIP39", bip85_cb);
+  ui_menu_add_entry(s.menu, "Migrate SHRINCS State", shrincs_migrate_cb);
+  ui_menu_add_entry(s.menu, "Receive SHRINCS State", shrincs_receive_cb);
   ui_menu_show(s.menu);
 }
 

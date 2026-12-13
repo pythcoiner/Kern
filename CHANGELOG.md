@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- Advanced Tools > Migrate SHRINCS State moves the SHRINCS signing counters of the loaded mnemonic to another device loaded with the same mnemonic, then wipes this device. The destination opens Advanced Tools > Receive SHRINCS State and shows a request QR; the source scans it, erases its counters and shows an encrypted package that only that request on a device holding the same mnemonic can open, once. The destination keeps the larger counter of a key it already has and then signs statefully for the mnemonic. A package that is not imported before the destination leaves the page or restarts is lost, and the mnemonic's keys sign stateless. The counters are never in a backup or an export otherwise
+
 ### Changed
 - A mnemonic from dice rolls now mixes 32 bytes of device randomness into the SHA-256 of the rolls, so the rolls add to the device randomness rather than replace it. The same rolls on two devices no longer give the same mnemonic, which SHRINCS stateful signing needs: a device keeps the signing counters of the mnemonics it generated, and a second device generating the same mnemonic would reuse them. The dice mnemonic can no longer be reproduced from the rolls off-device, as 0.0.17 offered. The rolls' minimum count and entropy checks are unchanged
 

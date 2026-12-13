@@ -187,6 +187,7 @@ set(APP_CORE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/musig_psbt.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/nonce_cache.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/shrincs_state.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/shrincs_migrate.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_parse.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_review.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/ss_whitelist.c
@@ -316,6 +317,8 @@ set(APP_PAGE_SOURCES
     ${APP_PAGES_DIR}/home/home.c
     ${APP_PAGES_DIR}/home/advanced_tools.c
     ${APP_PAGES_DIR}/home/bip85.c
+    ${APP_PAGES_DIR}/home/shrincs_migrate_state.c
+    ${APP_PAGES_DIR}/home/shrincs_receive_state.c
     ${APP_PAGES_DIR}/home/addresses.c
     ${APP_PAGES_DIR}/home/public_key.c
     ${APP_PAGES_DIR}/home/backup/backup_menu.c
