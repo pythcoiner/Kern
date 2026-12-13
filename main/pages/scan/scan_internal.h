@@ -8,6 +8,7 @@
 
 #include "../../core/bip322.h"
 #include "../../core/message_sign.h"
+#include "../../core/psbt.h"
 #include "../../ui/menu.h"
 #include "../../ui/sankey.h"
 #include "scan.h"
@@ -32,6 +33,8 @@ typedef struct {
   lv_obj_t *progress_dialog;
 
   struct wally_psbt *psbt;
+  /* signing in steps, one SHRINCS signature per step */
+  psbt_sign_session_t *sign_session;
   bool is_testnet;
   int qr_format;
   /* Signed-PSBT export context, reset at the start of each ingest: the folder

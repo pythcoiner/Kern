@@ -50,6 +50,24 @@ static void partial_sign_ack_cb(void *user_data) {
   finish_signed_psbt();
 }
 
+static void finish_signing(void);
+
+/* One SHRINCS signature per step, the progress dialog naming it first */
+static void sign_step_cb(lv_timer_t *timer) {
+  (void)timer;
+  psbt_sign_step(scan_ctx.sign_session);
+  if (!psbt_sign_pending(scan_ctx.sign_session)) {
+    finish_signing();
+    return;
+  }
+  size_t total = psbt_sign_shrincs_total(scan_ctx.sign_session);
+  char text[48];
+  snprintf(text, sizeof(text), "SHRINCS signature %zu of %zu...",
+           total - psbt_sign_pending(scan_ctx.sign_session) + 1, total);
+  scan_dismiss_progress();
+  scan_defer_with_progress("Sign", text, sign_step_cb);
+}
+
 static void deferred_sign_cb(lv_timer_t *timer) {
   (void)timer;
 
@@ -63,10 +81,25 @@ static void deferred_sign_cb(lv_timer_t *timer) {
       .allow_unsafe = settings_get_permissive_signing(),
       .allow_expected_owned = settings_get_expected_owned_signing(),
   };
-  psbt_sign_result_t sign_result;
   secp_blind_refresh();
+  scan_ctx.sign_session =
+      psbt_sign_begin(scan_ctx.psbt, scan_ctx.is_testnet, sign_policy);
+  size_t total = psbt_sign_shrincs_total(scan_ctx.sign_session);
+  if (!total) {
+    finish_signing();
+    return;
+  }
+  char text[48];
+  snprintf(text, sizeof(text), "SHRINCS signature 1 of %zu...", total);
+  scan_dismiss_progress();
+  scan_defer_with_progress("Sign", text, sign_step_cb);
+}
+
+static void finish_signing(void) {
+  psbt_sign_result_t sign_result;
   size_t signatures_added =
-      psbt_sign(scan_ctx.psbt, scan_ctx.is_testnet, sign_policy, &sign_result);
+      psbt_sign_finish(scan_ctx.sign_session, &sign_result);
+  scan_ctx.sign_session = NULL;
 
   if (signatures_added == 0) {
     scan_dismiss_progress();

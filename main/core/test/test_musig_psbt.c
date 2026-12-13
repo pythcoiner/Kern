@@ -12,6 +12,8 @@
 #include "core/key.h"
 #include "core/musig_psbt.h"
 #include "core/nonce_cache.h"
+#include "core/p2mr_psbt.h"
+#include "core/psbt.h"
 #include "core/psbt_internal.h"
 #include "core/registry.h"
 #include "core/sp_psbt.h"
@@ -1383,6 +1385,137 @@ static void test_three_seeds(void) {
   registry_clear();
 }
 
+/* ---------- P2MR leaf ---------- */
+
+/* mr(pk(musig(A,B)/<0;1>/ *)) of the accounts 87'/1'/0' of the test seed and
+ * SEED_B. The PSBT spends it at 0/3: bwk's updater (bwk 4244c8e2, hashcover
+ * feature) filled it, and bwk's p2mr_sighash gives its leaf sighash. Its one
+ * leaf is the whole tree, so the leaf hash is the P2MR root. */
+#define P2MR_MUSIG                                                             \
+  "mr(pk(musig([73c5da0a/87'/1'/0']tpubDCChhoz5Qdrkn7Z7KXawq6Ad6r3A4MUkCoVTqe" \
+  "WxfTkA6bHNJ3CHUEtALQdkNeixNz4446PcAmw4WKcj3mV2vb29H7sg9EPzbyCU1y2merw,[b8"  \
+  "688df1/87'/1'/0']tpubDC44ZFebbFm5ZXnG5Xt8k9PpdSZXUQ4HyuU8e8u5zfutYuu8EW4M"  \
+  "LKS54EFTfGYgeqt7P2jEEd1iCF5kSPi7Xrj6EZcsStCcAjPy97DSiLb)/<0;1>/*))"
+#define P2MR_MUSIG_CHILD 3
+static const char P2MR_MUSIG_PSBT[] =
+    "70736274ff010052020000000101010101010101010101010101010101010101010101"
+    "010101010101010101010000000000fdffffff0160ea00000000000016001407070707"
+    "07070707070707070707070707070707000000000001012ba086010000000000225220"
+    "183ed5b8d500bf0059c2a1f6cf8eb1eb3aedd2f459bc5b41f71ecc74117d2a35211608"
+    "c426b56c36540026267f37e3ca01126ac96da1e2c704836a76a7b78dc935903101183e"
+    "d5b8d500bf0059c2a1f6cf8eb1eb3aedd2f459bc5b41f71ecc74117d2a35b8688df157"
+    "000080010000800000008021161424157711ed3443737884141278e1f7e27a8182ddb1"
+    "62a2ad14094ad8f57d9a2d01183ed5b8d500bf0059c2a1f6cf8eb1eb3aedd2f459bc5b"
+    "41f71ecc74117d2a352e36efc3000000000300000021164fa60842fe43fd476291703a"
+    "a69974a2322e835f37c6acd4f22d4b152f15039b3101183ed5b8d500bf0059c2a1f6cf"
+    "8eb1eb3aedd2f459bc5b41f71ecc74117d2a3573c5da0a570000800100008000000080"
+    "221a021e4240bacca55cb106a7546000c79549350df61064a51d2d6154f57bec0d75fb"
+    "420208c426b56c36540026267f37e3ca01126ac96da1e2c704836a76a7b78dc9359002"
+    "4fa60842fe43fd476291703aa69974a2322e835f37c6acd4f22d4b152f15039b0224c1"
+    "23201424157711ed3443737884141278e1f7e27a8182ddb162a2ad14094ad8f57d9aac"
+    "c00000";
+
+/* Two rounds on the P2MR leaf: every BIP-373 entry keyed by the key the leaf
+ * pushes and the P2MR leaf hash, and the aggregate must be a BIP-340
+ * signature of that key for the P2MR leaf sighash. */
+static void test_p2mr_leaf(void) {
+  unsigned char a_key[EC_PUBLIC_KEY_LEN], b_key[EC_PUBLIC_KEY_LEN];
+  unsigned char leaf_key[EC_PUBLIC_KEY_LEN], leaf_hash[SHA256_LEN];
+  unsigned char expected_sighash[SHA256_LEN];
+  unsigned char psbt_bytes[sizeof(P2MR_MUSIG_PSBT) / 2];
+  check("P2MR expected values parse",
+        from_hex("024fa60842fe43fd476291703aa69974a2322e835f37c6acd4f22d4b152f1"
+                 "5039b",
+                 a_key, sizeof(a_key)) &&
+            from_hex("0208c426b56c36540026267f37e3ca01126ac96da1e2c704836a76a7"
+                     "b78dc93590",
+                     b_key, sizeof(b_key)) &&
+            from_hex("021424157711ed3443737884141278e1f7e27a8182ddb162a2ad1409"
+                     "4ad8f57d9a",
+                     leaf_key, sizeof(leaf_key)) &&
+            from_hex("183ed5b8d500bf0059c2a1f6cf8eb1eb3aedd2f459bc5b41f71ecc74"
+                     "117d2a35",
+                     leaf_hash, sizeof(leaf_hash)) &&
+            from_hex("3c9d5dfe5506f4f710a9d7ee677dac55c753f79619266590289b483b"
+                     "8d0c9dbb",
+                     expected_sighash, sizeof(expected_sighash)) &&
+            from_hex(P2MR_MUSIG_PSBT, psbt_bytes, sizeof(psbt_bytes)));
+
+  registry_clear();
+  check("musig() in an mr() leaf registers",
+        registry_add_from_string("p", P2MR_MUSIG, STORAGE_FLASH, false));
+  struct wally_psbt *psbt = NULL;
+  check("bwk's P2MR PSBT parses as a request",
+        psbt_parse_payload_result(psbt_bytes, sizeof(psbt_bytes), &psbt) ==
+            PSBT_PARSE_OK);
+  if (!psbt) {
+    registry_clear();
+    return;
+  }
+
+  musig_plan_t plan;
+  check("plan has our P2MR leaf signature, keyed by the leaf key, in round 1",
+        musig_psbt_plan(psbt, NULL, &plan) == MUSIG_PSBT_OK &&
+            plan.num_slots == 1 && plan.step == MUSIG_STEP_PUB_NONCES &&
+            plan.slots[0].p2mr && plan.slots[0].has_leaf_hash &&
+            memcmp(plan.slots[0].leaf_hash, leaf_hash, SHA256_LEN) == 0 &&
+            memcmp(plan.slots[0].participant, a_key, EC_PUBLIC_KEY_LEN) == 0 &&
+            memcmp(plan.slots[0].aggregate, leaf_key, EC_PUBLIC_KEY_LEN) == 0);
+  musig_plan_free(&plan);
+
+  size_t added = 0;
+  check("round 1 adds our public nonce under the leaf key and P2MR leaf hash",
+        sign(psbt, &added) == MUSIG_PSBT_OK && added == 1 &&
+            psbt->inputs[0].musig2_pubnonces.num_items == 1 &&
+            entry(&psbt->inputs[0].musig2_pubnonces, a_key, leaf_key, leaf_hash,
+                  WALLY_MUSIG_PUBNONCE_LEN));
+  check("round 1 signs nothing",
+        psbt->inputs[0].musig2_partial_sigs.num_items == 0 &&
+            psbt->inputs[0].taproot_leaf_signatures.num_items == 0);
+  check("waiting for B's nonce asks nothing of us",
+        step_of(psbt) == MUSIG_STEP_NOTHING);
+
+  struct ext_key *b = seed_account(SEED_B);
+  cosigner_t cosigner = {.pub = b_key, .sk = b ? b->priv_key + 1 : NULL};
+  check("B's account key is its participant key",
+        b && memcmp(b->pub_key, b_key, EC_PUBLIC_KEY_LEN) == 0);
+  check("B adds its nonce under the leaf key and P2MR leaf hash",
+        b && cosigner_nonce(psbt, &cosigner, leaf_key, leaf_hash));
+  check("round 2 adds our partial signature under the same key",
+        step_of(psbt) == MUSIG_STEP_PARTIAL_SIGS &&
+            sign(psbt, &added) == MUSIG_PSBT_OK && added == 1 &&
+            entry(&psbt->inputs[0].musig2_partial_sigs, a_key, leaf_key,
+                  leaf_hash, WALLY_MUSIG_PARTIAL_SIG_LEN));
+
+  unsigned char ab[2 * EC_PUBLIC_KEY_LEN], key[EC_PUBLIC_KEY_LEN];
+  unsigned char sighash[SHA256_LEN];
+  const uint32_t path[] = {0, P2MR_MUSIG_CHILD};
+  memcpy(ab, a_key, EC_PUBLIC_KEY_LEN);
+  memcpy(ab + EC_PUBLIC_KEY_LEN, b_key, EC_PUBLIC_KEY_LEN);
+  struct wally_musig_keyagg_cache *cache = key_agg(ab, 2, path, 2);
+  check("the BIP-328 tweaks at 0/3 give the key the leaf pushes",
+        cache && wally_musig_pubkey_get(cache, key, sizeof(key)) == WALLY_OK &&
+            memcmp(key, leaf_key, EC_PUBLIC_KEY_LEN) == 0);
+  p2mr_leaf_t leaf;
+  struct wally_tx *tx = psbt_tx_alloc(psbt);
+  check("Kern's P2MR leaf sighash is bwk's",
+        tx && p2mr_psbt_find_leaf(psbt, 0, leaf_hash, &leaf) &&
+            p2mr_psbt_sighash(psbt, tx, 0, &leaf, 0, WALLY_SIGHASH_DEFAULT,
+                              sighash) &&
+            memcmp(sighash, expected_sighash, SHA256_LEN) == 0);
+  check("the partial signatures make a BIP-340 signature of the leaf key "
+        "for the P2MR leaf sighash",
+        cache && b &&
+            signature_verifies(psbt, a_key, &cosigner, 1, cache, leaf_key,
+                               leaf_hash, expected_sighash));
+  wally_tx_free(tx);
+  wally_musig_keyagg_cache_free(cache);
+  wally_musig_secnonce_free(cosigner.secnonce);
+  bip32_key_free(b);
+  wally_psbt_free(psbt);
+  registry_clear();
+}
+
 static void test_participant_path(void) {
   const uint32_t cosigner[] = {0x80000056, 0x80000001, 0x80000001};
   const uint32_t child[] = {0x80000056, 0x80000001, 0x80000000, 0, CHILD};
@@ -1481,6 +1614,7 @@ int main(void) {
   test_cached_session();
   test_nonce_preparation();
   test_three_seeds();
+  test_p2mr_leaf();
   test_participant_path();
   test_scan_key_participant();
   registry_clear();

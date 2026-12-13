@@ -1,6 +1,7 @@
 #include "bip32_path.h"
 #include "key.h"
 #include "musig_psbt.h"
+#include "p2mr_psbt.h"
 #include "psbt.h"
 #include "sp_psbt.h"
 #include <esp_log.h>
@@ -43,6 +44,7 @@ static size_t input_signature_count(const struct wally_psbt *psbt, size_t i) {
     count++;
   count += psbt->inputs[i].taproot_leaf_signatures.num_items;
   count += input_musig_count(psbt, i);
+  count += p2mr_psbt_shrincs_sig_count(psbt, i);
 
   return count;
 }
@@ -75,6 +77,13 @@ typedef struct {
   struct wally_map signatures;
   struct wally_map leaf_signatures;
   struct wally_map fields;
+  /* A P2MR input signed here: libwally never signs it, its ECDSA map as it
+   * arrived is put back after libwally's pass */
+  bool p2mr;
+  bool p2mr_tracked;
+  struct wally_map p2mr_ecdsa;
+  /* a SHRINCS signature of this input failed */
+  bool p2mr_failed;
   /* Every key this input was signed with, for the completeness check. */
   unsigned char signing_pubkeys[REGISTRY_MAX_OWN_KEYS][EC_PUBLIC_KEY_LEN];
   size_t num_signing_pubkeys;
@@ -102,7 +111,9 @@ static void release_input_state(input_plan_t *plan) {
   wally_map_clear(&plan->signatures);
   wally_map_clear(&plan->leaf_signatures);
   wally_map_clear(&plan->fields);
+  wally_map_clear(&plan->p2mr_ecdsa);
   plan->tracked = false;
+  plan->p2mr_tracked = false;
 }
 
 static bool capture_input_state(const struct wally_psbt *psbt, size_t i,
@@ -135,6 +146,30 @@ static void swap_back(struct wally_map *live, struct wally_map *saved) {
   struct wally_map tmp = *live;
   *live = *saved;
   *saved = tmp;
+}
+
+static bool capture_p2mr_ecdsa(const struct wally_psbt *psbt, size_t i,
+                               input_plan_t *plan) {
+  plan->p2mr_tracked =
+      wally_map_assign(&plan->p2mr_ecdsa, &psbt->inputs[i].signatures) ==
+      WALLY_OK;
+  return plan->p2mr_tracked;
+}
+
+/* What libwally's pass added to a P2MR input, from a key it lists in
+ * PSBT_IN_BIP32_DERIVATION, is no signature of P2MR: dropped. */
+static void restore_p2mr_ecdsa(struct wally_psbt *psbt, size_t i,
+                               input_plan_t *plan, size_t *blocked) {
+  if (!plan->p2mr_tracked)
+    return;
+  struct wally_psbt_input *inp = &psbt->inputs[i];
+  if (inp->signatures.num_items != plan->p2mr_ecdsa.num_items) {
+    ESP_LOGW(TAG, "Discarding ECDSA signature added to P2MR input %zu", i);
+    (*blocked)++;
+  }
+  swap_back(&inp->signatures, &plan->p2mr_ecdsa);
+  wally_map_clear(&plan->p2mr_ecdsa);
+  plan->p2mr_tracked = false;
 }
 
 static void restore_input_state(struct wally_psbt *psbt, size_t i,
@@ -284,6 +319,11 @@ static bool input_is_signable(const struct wally_psbt *psbt, size_t i,
     return false;
   }
 
+  /* A P2MR input is signed only once its descriptor resolves to it */
+  if (p2mr_input_is_p2mr(psbt, i) && ownership != PSBT_OWNERSHIP_OWNED_SAFE) {
+    ESP_LOGW(TAG, "Skipping P2MR input %zu: not proven ours", i);
+    return false;
+  }
   if (ownership == PSBT_OWNERSHIP_OWNED_UNSAFE && !policy.allow_unsafe) {
     ESP_LOGW(TAG, "Skipping input %zu: OWNED_UNSAFE without permissive policy",
              i);
@@ -359,169 +399,293 @@ static size_t sign_musig_inputs(struct wally_psbt *psbt, input_plan_t *plan,
   return added;
 }
 
-size_t psbt_sign(struct wally_psbt *psbt, bool is_testnet,
-                 psbt_sign_policy_t policy, psbt_sign_result_t *result) {
-  if (result)
-    memset(result, 0, sizeof(*result));
+struct psbt_sign_session {
+  struct wally_psbt *psbt;
+  input_plan_t *plan;
+  size_t num_inputs;
+  musig_plan_t musig;
+  /* the transaction P2MR sighashes commit to */
+  struct wally_tx *tx;
+  p2mr_shrincs_job_t *jobs;
+  size_t num_jobs;
+  size_t next_job;
+  size_t signatures_added;
+  size_t musig_added;
+  size_t p2mr_added;
+  size_t blocked;
+  bool round_one;
+  /* refused or nothing to sign: finish adds nothing */
+  bool idle;
+};
 
-  if (!psbt) {
-    ESP_LOGE(TAG, "Invalid PSBT");
-    return 0;
-  }
+/* A SHRINCS key under our fingerprint that is not ours names a key we would
+ * sign with on a coordinator's word: the whole PSBT is refused. */
+static bool p2mr_keys_are_ours(const struct wally_psbt *psbt, size_t i,
+                               input_plan_t *plan) {
+  if (!p2mr_input_is_p2mr(psbt, i))
+    return true;
+  plan->p2mr = true;
+  p2mr_shrincs_job_t *jobs = NULL;
+  size_t num_jobs = 0;
+  bool ours = p2mr_psbt_plan_shrincs(psbt, i, &jobs, &num_jobs) !=
+              P2MR_PSBT_ERR_NOT_OURS;
+  free(jobs);
+  return ours;
+}
 
-  size_t num_inputs = 0;
-  if (wally_psbt_get_num_inputs(psbt, &num_inputs) != WALLY_OK || !num_inputs) {
-    ESP_LOGE(TAG, "Failed to get number of inputs");
-    return 0;
-  }
-
-  input_plan_t *plan = calloc(num_inputs, sizeof(*plan));
-  if (!plan) {
-    ESP_LOGE(TAG, "Out of memory classifying %zu inputs", num_inputs);
-    return 0;
-  }
-
-  size_t signatures_added = 0;
-  musig_plan_t musig = {0};
-
+/* Classifies every input, then freezes the inputs we will not sign. False
+ * refuses the PSBT, with nothing signed. */
+static bool plan_inputs(psbt_sign_session_t *s, bool is_testnet,
+                        psbt_sign_policy_t policy, bool *signable_any) {
   unsigned char our_fp[BIP32_KEY_FINGERPRINT_LEN];
   if (!key_get_fingerprint(our_fp)) {
     ESP_LOGE(TAG, "No key loaded");
-    goto cleanup;
+    return false;
   }
-
-  /* Classify everything up front, then freeze the inputs we will not sign.
-   * Bailing on a snapshot failure rather than signing unprotected. */
-  bool signable_any = false;
-  for (size_t i = 0; i < num_inputs; i++) {
-    plan[i].owner = psbt_classify_input(psbt, i, is_testnet);
-    if (input_is_signable(psbt, i, plan[i].owner.ownership, policy)) {
+  *signable_any = false;
+  for (size_t i = 0; i < s->num_inputs; i++) {
+    input_plan_t *plan = &s->plan[i];
+    plan->owner = psbt_classify_input(s->psbt, i, is_testnet);
+    if (input_is_signable(s->psbt, i, plan->owner.ownership, policy)) {
       /* Rejected here rather than in the signing loop, so a refusal hands
        * the PSBT back with nothing signed. */
-      if (input_lists_path_twice(psbt, i, our_fp)) {
+      if (input_lists_path_twice(s->psbt, i, our_fp)) {
         ESP_LOGE(TAG, "Input %zu names two keys on one derivation path", i);
-        goto cleanup;
+        return false;
       }
-      signable_any = true;
-      plan[i].sig_baseline = input_signature_count(psbt, i);
-      plan[i].musig_baseline = input_musig_count(psbt, i);
+      *signable_any = true;
+      plan->sig_baseline = input_signature_count(s->psbt, i);
+      plan->musig_baseline = input_musig_count(s->psbt, i);
+    } else {
+      plan->denied = true;
+      if (!capture_input_state(s->psbt, i, plan)) {
+        ESP_LOGE(TAG, "Failed to snapshot denied input %zu; refusing to sign",
+                 i);
+        return false;
+      }
+    }
+    if (!p2mr_keys_are_ours(s->psbt, i, plan)) {
+      ESP_LOGE(TAG, "Input %zu names a SHRINCS key of ours that is not", i);
+      return false;
+    }
+  }
+  return true;
+}
+
+/* libwally's pass over the input's own keys. A P2MR input is left to
+ * sign_p2mr_inputs. */
+static void sign_input(psbt_sign_session_t *s, size_t i, bool is_testnet) {
+  input_plan_t *plan = &s->plan[i];
+  input_ownership_t ownership = plan->owner;
+
+  /* A silent payment input signs with its tweaked key (sp_psbt.c) */
+  if (ownership.claim.kind == CLAIM_SILENT_PAYMENT) {
+    plan->attempted = true;
+    if (sp_psbt_sign_input(s->psbt, i, is_testnet))
+      s->signatures_added++;
+    else
+      ESP_LOGE(TAG, "Failed to sign silent payment input %zu", i);
+    return;
+  }
+  if (plan->p2mr)
+    return;
+
+  signing_path_t paths[REGISTRY_MAX_OWN_KEYS];
+  size_t num_paths = input_signing_paths(&ownership, paths);
+  /* A musig() key of ours is signed by musig_psbt.c, so a MuSig2 input may
+   * hold no other key of ours. */
+  if (!num_paths && ownership.claim.kind != CLAIM_MUSIG)
+    ESP_LOGE(TAG, "Invalid signing path for input %zu", i);
+
+  struct ext_key *keys[REGISTRY_MAX_OWN_KEYS] = {0};
+  for (size_t p = 0; p < num_paths; p++) {
+    if (!key_get_signing_key(paths[p].path, paths[p].len, &keys[p])) {
+      ESP_LOGE(TAG, "Failed to derive key %zu for input %zu", p, i);
       continue;
     }
-    plan[i].denied = true;
-    if (!capture_input_state(psbt, i, &plan[i])) {
-      ESP_LOGE(TAG, "Failed to snapshot denied input %zu; refusing to sign", i);
-      goto cleanup;
+    plan->attempted = true;
+    memcpy(plan->signing_pubkeys[plan->num_signing_pubkeys++], keys[p]->pub_key,
+           EC_PUBLIC_KEY_LEN);
+  }
+
+  for (size_t p = 0; p < num_paths; p++) {
+    if (!keys[p])
+      continue;
+    /* With no chain code libwally matches the key by its public key, as
+     * wally_psbt_sign does, without recomputing that public key. */
+    memset(keys[p]->chain_code, 0, sizeof(keys[p]->chain_code));
+    int ret = wally_psbt_sign_bip32(s->psbt, keys[p], EC_FLAG_GRIND_R);
+    if (ret == WALLY_OK)
+      s->signatures_added++;
+    else
+      ESP_LOGE(TAG, "Failed to sign input %zu: %d", i, ret);
+  }
+  for (size_t p = 0; p < num_paths; p++)
+    bip32_key_free(keys[p]);
+}
+
+/* The secp256k1 leaf signatures of each P2MR input we sign, and the SHRINCS
+ * signatures left to the steps. */
+static void sign_p2mr_inputs(psbt_sign_session_t *s) {
+  for (size_t i = 0; i < s->num_inputs; i++) {
+    input_plan_t *plan = &s->plan[i];
+    restore_p2mr_ecdsa(s->psbt, i, plan, &s->blocked);
+    if (!plan->p2mr || plan->denied)
+      continue;
+    size_t added = 0;
+    plan->attempted = true;
+    if (!s->tx ||
+        !p2mr_psbt_sign_keys(s->psbt, s->tx, i, &plan->owner.claim, &added) ||
+        p2mr_psbt_plan_shrincs(s->psbt, i, &s->jobs, &s->num_jobs) !=
+            P2MR_PSBT_OK) {
+      ESP_LOGE(TAG, "Failed to sign P2MR input %zu", i);
+      plan->p2mr_failed = true;
     }
+    s->p2mr_added += added;
+    s->signatures_added += added;
   }
+}
 
-  if (!signable_any)
-    goto cleanup;
+psbt_sign_session_t *psbt_sign_begin(struct wally_psbt *psbt, bool is_testnet,
+                                     psbt_sign_policy_t policy) {
+  size_t num_inputs = 0;
+  if (!psbt || wally_psbt_get_num_inputs(psbt, &num_inputs) != WALLY_OK ||
+      !num_inputs) {
+    ESP_LOGE(TAG, "Invalid PSBT");
+    return NULL;
+  }
+  psbt_sign_session_t *s = calloc(1, sizeof(*s));
+  if (s)
+    s->plan = calloc(num_inputs, sizeof(*s->plan));
+  if (!s || !s->plan) {
+    ESP_LOGE(TAG, "Out of memory classifying %zu inputs", num_inputs);
+    free(s);
+    return NULL;
+  }
+  s->psbt = psbt;
+  s->num_inputs = num_inputs;
+  s->idle = true;
 
-  if (sp_psbt_has_outputs(psbt) && !set_sighash_all(psbt, plan, num_inputs))
-    goto cleanup;
+  bool signable_any = false;
+  if (!plan_inputs(s, is_testnet, policy, &signable_any) || !signable_any)
+    return s;
 
-  if (!plan_musig(psbt, plan, num_inputs, &musig)) {
+  if (sp_psbt_has_outputs(psbt) && !set_sighash_all(psbt, s->plan, num_inputs))
+    return s;
+
+  if (!plan_musig(psbt, s->plan, num_inputs, &s->musig)) {
     ESP_LOGE(TAG, "Invalid MuSig2 inputs; refusing to sign");
-    goto cleanup;
+    return s;
   }
+  s->idle = false;
 
   /* Cache shared sighash midstates so per-input signing is O(n), not O(n^2). */
   wally_psbt_signing_cache_enable(psbt, 0);
 
   /* Round 1 of MuSig2 answers with public nonces and no signature of any
    * kind. */
-  bool round_one = musig.step == MUSIG_STEP_PUB_NONCES;
-  for (size_t i = 0; i < num_inputs; i++) {
-    input_ownership_t ownership = plan[i].owner;
-
-    if (plan[i].denied || round_one)
-      continue;
-
-    /* A silent payment input signs with its tweaked key (sp_psbt.c) */
-    if (ownership.claim.kind == CLAIM_SILENT_PAYMENT) {
-      plan[i].attempted = true;
-      if (sp_psbt_sign_input(psbt, i, is_testnet))
-        signatures_added++;
-      else
-        ESP_LOGE(TAG, "Failed to sign silent payment input %zu", i);
-      continue;
-    }
-
-    signing_path_t paths[REGISTRY_MAX_OWN_KEYS];
-    size_t num_paths = input_signing_paths(&ownership, paths);
-    /* A musig() key of ours is signed by musig_psbt.c, so a MuSig2 input may
-     * hold no other key of ours. */
-    if (!num_paths && ownership.claim.kind != CLAIM_MUSIG)
-      ESP_LOGE(TAG, "Invalid signing path for input %zu", i);
-
-    struct ext_key *keys[REGISTRY_MAX_OWN_KEYS] = {0};
-    for (size_t p = 0; p < num_paths; p++) {
-      if (!key_get_signing_key(paths[p].path, paths[p].len, &keys[p])) {
-        ESP_LOGE(TAG, "Failed to derive key %zu for input %zu", p, i);
-        continue;
-      }
-      plan[i].attempted = true;
-      memcpy(plan[i].signing_pubkeys[plan[i].num_signing_pubkeys++],
-             keys[p]->pub_key, EC_PUBLIC_KEY_LEN);
-    }
-
-    for (size_t p = 0; p < num_paths; p++) {
-      if (!keys[p])
-        continue;
-      /* With no chain code libwally matches the key by its public key, as
-       * wally_psbt_sign does, without recomputing that public key. */
-      memset(keys[p]->chain_code, 0, sizeof(keys[p]->chain_code));
-      int ret = wally_psbt_sign_bip32(psbt, keys[p], EC_FLAG_GRIND_R);
-      if (ret == WALLY_OK)
-        signatures_added++;
-      else
-        ESP_LOGE(TAG, "Failed to sign input %zu: %d", i, ret);
-    }
-    for (size_t p = 0; p < num_paths; p++)
-      bip32_key_free(keys[p]);
+  s->round_one = s->musig.step == MUSIG_STEP_PUB_NONCES;
+  if (!s->round_one) {
+    for (size_t i = 0; i < num_inputs; i++)
+      if (s->plan[i].p2mr && !s->plan[i].denied &&
+          !capture_p2mr_ecdsa(psbt, i, &s->plan[i]))
+        s->plan[i].denied = true;
+    for (size_t i = 0; i < num_inputs; i++)
+      if (!s->plan[i].denied)
+        sign_input(s, i, is_testnet);
+    s->tx = psbt_tx_alloc(psbt);
+    sign_p2mr_inputs(s);
   }
-  size_t musig_added = sign_musig_inputs(psbt, plan, &musig);
-  signatures_added += musig_added;
+  s->musig_added = sign_musig_inputs(psbt, s->plan, &s->musig);
+  s->signatures_added += s->musig_added;
+  return s;
+}
 
-  wally_psbt_signing_cache_disable(psbt);
+size_t psbt_sign_pending(const psbt_sign_session_t *session) {
+  return session ? session->num_jobs - session->next_job : 0;
+}
 
-  for (size_t i = 0; i < num_inputs; i++)
-    restore_input_state(psbt, i, &plan[i], result);
+size_t psbt_sign_shrincs_total(const psbt_sign_session_t *session) {
+  return session ? session->num_jobs : 0;
+}
 
-  /* Tally against the final PSBT rather than per call: what matters is
-   * whether an input we cleared ended the pass holding a new signature, by
-   * every key of ours it lists. */
-  if (result) {
-    for (size_t i = 0; i < num_inputs; i++) {
-      if (!plan[i].attempted)
-        continue;
-      result->attempted++;
-      if (input_signature_count(psbt, i) <= plan[i].sig_baseline)
-        continue;
-      if (input_signed_by_listed_keys(psbt, i, &plan[i]))
-        result->signed_ok++;
-      else
-        result->missing_keys++;
+void psbt_sign_step(psbt_sign_session_t *session) {
+  if (!psbt_sign_pending(session))
+    return;
+  const p2mr_shrincs_job_t *job = &session->jobs[session->next_job++];
+  if (p2mr_psbt_sign_shrincs(session->psbt, session->tx, job)) {
+    session->signatures_added++;
+    session->p2mr_added++;
+  } else {
+    ESP_LOGE(TAG, "Failed to sign input %zu with SHRINCS", job->input_index);
+    session->plan[job->input_index].p2mr_failed = true;
+  }
+}
+
+/* Tally against the final PSBT rather than per call: what matters is whether
+ * an input we cleared ended the pass holding a new signature, by every key of
+ * ours it lists. */
+static void tally(const psbt_sign_session_t *s, psbt_sign_result_t *result) {
+  for (size_t i = 0; i < s->num_inputs; i++) {
+    const input_plan_t *plan = &s->plan[i];
+    if (!plan->attempted)
+      continue;
+    result->attempted++;
+    if (input_signature_count(s->psbt, i) <= plan->sig_baseline)
+      continue;
+    if (!plan->p2mr_failed && input_signed_by_listed_keys(s->psbt, i, plan))
+      result->signed_ok++;
+    else
+      result->missing_keys++;
+  }
+}
+
+size_t psbt_sign_finish(psbt_sign_session_t *session,
+                        psbt_sign_result_t *result) {
+  if (result)
+    memset(result, 0, sizeof(*result));
+  if (!session)
+    return 0;
+  psbt_sign_session_t *s = session;
+  struct wally_psbt *psbt = s->psbt;
+
+  if (!s->idle) {
+    wally_psbt_signing_cache_disable(psbt);
+    for (size_t i = 0; i < s->num_inputs; i++)
+      restore_input_state(psbt, i, &s->plan[i], result);
+    if (result) {
+      result->blocked += s->blocked;
+      tally(s, result);
     }
+    /* A public nonce commits to nothing in the transaction, and libwally's
+     * PSBT input setters pin nothing */
+    if ((s->musig_added || s->p2mr_added) && !s->round_one)
+      pin_after_partial_sigs(psbt);
   }
 
-  /* A public nonce commits to nothing in the transaction */
-  if (musig_added && !round_one)
-    pin_after_partial_sigs(psbt);
-
-cleanup:
-  musig_plan_free(&musig);
-  for (size_t i = 0; i < num_inputs; i++) {
+  size_t signatures_added = s->idle ? 0 : s->signatures_added;
+  musig_plan_free(&s->musig);
+  for (size_t i = 0; i < s->num_inputs; i++) {
     /* A full signature carries its SIGHASH_ALL byte; a MuSig2 nonce or
      * partial signature does not, so the aggregator needs the field. */
-    if (plan[i].sighash_set &&
-        input_musig_count(psbt, i) == plan[i].musig_baseline)
+    if (s->plan[i].sighash_set &&
+        input_musig_count(psbt, i) == s->plan[i].musig_baseline)
       wally_psbt_set_input_sighash(psbt, i, 0);
-    release_input_state(&plan[i]);
+    release_input_state(&s->plan[i]);
   }
-  free(plan);
-
+  wally_tx_free(s->tx);
+  free(s->jobs);
+  free(s->plan);
+  free(s);
   return signatures_added;
+}
+
+size_t psbt_sign(struct wally_psbt *psbt, bool is_testnet,
+                 psbt_sign_policy_t policy, psbt_sign_result_t *result) {
+  psbt_sign_session_t *session = psbt_sign_begin(psbt, is_testnet, policy);
+  while (psbt_sign_pending(session))
+    psbt_sign_step(session);
+  return psbt_sign_finish(session, result);
 }
 
 /* BIP-174 input field types. */

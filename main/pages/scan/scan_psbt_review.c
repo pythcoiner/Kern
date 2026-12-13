@@ -529,6 +529,25 @@ static void render_expected_inputs(lv_obj_t *parent, const psbt_review_t *d) {
   }
 }
 
+/* A line per SHRINCS signature: a stateful one spends one of the key's 256
+ * counters, a stateless one none. */
+static void render_shrincs_signatures(lv_obj_t *parent,
+                                      const psbt_review_t *d) {
+  if (!d->num_shrincs)
+    return;
+  section_title(parent, "SHRINCS signatures: ", accent_color(), true);
+  for (size_t j = 0; j < d->num_shrincs; j++) {
+    const p2mr_shrincs_job_t *job = &d->shrincs[j];
+    char text[96];
+    snprintf(text, sizeof(text), "Input %zu, key %02x%02x%02x%02x: %s",
+             job->input_index, job->key[0], job->key[1], job->key[2],
+             job->key[3], job->stateful ? "stateful" : "stateless");
+    lv_obj_t *label = theme_create_label(parent, text, false);
+    lv_obj_set_style_pad_left(label, ADDRESS_INDENT_PX, 0);
+    lv_obj_set_width(label, LV_PCT(100));
+  }
+}
+
 /* The Partial-signing gate has already passed, but the user must still see
  * what they are co-signing: we sign our inputs only and leave externals to
  * whoever holds those keys. Each external input's amount and address is
@@ -807,6 +826,7 @@ static bool create_psbt_info_display(const psbt_owners_t *owners,
   render_nonstandard_inputs(c, &data);
   render_expected_inputs(c, &data);
   render_external_inputs(c, &data);
+  render_shrincs_signatures(c, &data);
 
   lv_obj_t *separator = theme_create_separator(c, primary_color());
   lv_obj_set_style_margin_top(separator, 15, 0);
@@ -838,6 +858,8 @@ static bool create_psbt_info_display(const psbt_owners_t *owners,
 }
 
 void scan_psbt_cleanup(void) {
+  (void)psbt_sign_finish(scan_ctx.sign_session, NULL);
+  scan_ctx.sign_session = NULL;
   if (scan_ctx.psbt) {
     wally_psbt_free(scan_ctx.psbt);
     scan_ctx.psbt = NULL;

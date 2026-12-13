@@ -1,3 +1,4 @@
+#include "p2mr_fields.h"
 #include "psbt.h"
 #include "sp_psbt.h"
 
@@ -40,6 +41,11 @@ psbt_parse_result_t psbt_parse_payload_result(const uint8_t *data, size_t len,
     wally_psbt_free(*psbt_out);
     *psbt_out = NULL;
     return PSBT_PARSE_SP_SIGHASH;
+  }
+  if (!p2mr_fields_valid(*psbt_out)) {
+    wally_psbt_free(*psbt_out);
+    *psbt_out = NULL;
+    return PSBT_PARSE_P2MR;
   }
   return PSBT_PARSE_OK;
 }

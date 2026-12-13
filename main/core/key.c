@@ -31,6 +31,18 @@ static char *stored_mnemonic = NULL;
 static unsigned char *shrincs_root = NULL;
 static bool key_loaded = false;
 
+/* SHRINCS public keys of the loaded seed, so that each one is generated once
+ * while it is loaded */
+#define SHRINCS_PUBKEY_CACHE_LEN 16
+typedef struct {
+  uint32_t path[KEY_MAX_DERIVATION_DEPTH];
+  size_t depth;
+  unsigned char key[SHRINCS_PUBKEY_LEN];
+} shrincs_pubkey_t;
+static shrincs_pubkey_t shrincs_pubkeys[SHRINCS_PUBKEY_CACHE_LEN];
+static size_t num_shrincs_pubkeys = 0;
+static size_t next_shrincs_pubkey = 0;
+
 static void fingerprint_to_hex(const unsigned char *fp, char *hex_out) {
   for (int i = 0; i < BIP32_KEY_FINGERPRINT_LEN; i++) {
     sprintf(hex_out + (i * 2), "%02x", fp[i]);
@@ -114,6 +126,9 @@ void key_unload(void) {
   SECURE_FREE_STRING(stored_mnemonic);
   SECURE_FREE_BUFFER(shrincs_root, KEY_SHRINCS_NODE_LEN);
   secure_memzero(fingerprint, sizeof(fingerprint));
+  memset(shrincs_pubkeys, 0, sizeof(shrincs_pubkeys));
+  num_shrincs_pubkeys = 0;
+  next_shrincs_pubkey = 0;
   key_loaded = false;
 }
 
@@ -519,13 +534,40 @@ bool key_get_shrincs_seed(const uint32_t *path, size_t path_depth,
   return ok;
 }
 
+static shrincs_pubkey_t *cached_shrincs_pubkey(const uint32_t *path,
+                                               size_t path_depth) {
+  for (size_t i = 0; i < num_shrincs_pubkeys; i++)
+    if (shrincs_pubkeys[i].depth == path_depth &&
+        (!path_depth || memcmp(shrincs_pubkeys[i].path, path,
+                               path_depth * sizeof(*path)) == 0))
+      return &shrincs_pubkeys[i];
+  return NULL;
+}
+
 bool key_get_shrincs_public_key(const uint32_t *path, size_t path_depth,
                                 unsigned char pubkey_out[SHRINCS_PUBKEY_LEN]) {
   unsigned char seed[SHRINCS_SEED_LEN];
-  if (!pubkey_out || !key_get_shrincs_seed(path, path_depth, seed))
+  if (!pubkey_out || !key_loaded)
+    return false;
+  const shrincs_pubkey_t *cached = cached_shrincs_pubkey(path, path_depth);
+  if (cached) {
+    memcpy(pubkey_out, cached->key, SHRINCS_PUBKEY_LEN);
+    return true;
+  }
+  if (!key_get_shrincs_seed(path, path_depth, seed))
     return false;
   shrincs_keygen(seed, pubkey_out);
   secure_memzero(seed, sizeof(seed));
+  if (path_depth <= KEY_MAX_DERIVATION_DEPTH) {
+    shrincs_pubkey_t *slot = &shrincs_pubkeys[next_shrincs_pubkey];
+    if (path_depth)
+      memcpy(slot->path, path, path_depth * sizeof(*path));
+    slot->depth = path_depth;
+    memcpy(slot->key, pubkey_out, SHRINCS_PUBKEY_LEN);
+    next_shrincs_pubkey = (next_shrincs_pubkey + 1) % SHRINCS_PUBKEY_CACHE_LEN;
+    if (num_shrincs_pubkeys < SHRINCS_PUBKEY_CACHE_LEN)
+      num_shrincs_pubkeys++;
+  }
   return true;
 }
 

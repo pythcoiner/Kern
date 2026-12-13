@@ -1,6 +1,7 @@
 #include "bip32_path.h"
 #include "key.h"
 #include "musig_psbt.h"
+#include "p2mr_psbt.h"
 #include "psbt.h"
 #include "psbt_internal.h"
 #include "script_templates.h"
@@ -310,6 +311,26 @@ static bool derive_matches_spk(const unsigned char *raw_keypath,
   return match;
 }
 
+/* A P2MR input is ours once a registered mr() resolves to what it spends;
+ * otherwise a derivation under our fingerprint makes it EXPECTED_OWNED. */
+static input_ownership_t classify_p2mr_input(const struct wally_psbt *psbt,
+                                             size_t i) {
+  input_ownership_t result = {0};
+  unsigned char our_fp[BIP32_KEY_FINGERPRINT_LEN];
+  if (!key_get_fingerprint(our_fp))
+    return result;
+  if (p2mr_psbt_claim_input(psbt, i, &result.claim) == P2MR_PSBT_OK) {
+    result.ownership = PSBT_OWNERSHIP_OWNED_SAFE;
+    return result;
+  }
+  memset(&result.claim, 0, sizeof(result.claim));
+  if (p2mr_psbt_input_keypath(psbt, i, our_fp, result.raw_keypath,
+                              sizeof(result.raw_keypath),
+                              &result.raw_keypath_len))
+    result.ownership = PSBT_OWNERSHIP_EXPECTED_OWNED;
+  return result;
+}
+
 input_ownership_t psbt_classify_input(const struct wally_psbt *psbt, size_t i,
                                       bool is_testnet) {
   input_ownership_t result = {0};
@@ -325,6 +346,9 @@ input_ownership_t psbt_classify_input(const struct wally_psbt *psbt, size_t i,
   if (!psbt_input_utxo_script(psbt, i, utxo_script, sizeof(utxo_script),
                               &utxo_script_len))
     return result;
+
+  if (p2mr_spk_is_p2mr(utxo_script, utxo_script_len))
+    return classify_p2mr_input(psbt, i);
 
   /* Before the fingerprint match: a participant key's origin is ours but
    * derives no key of the script. */
@@ -435,6 +459,29 @@ static sp_output_ownership_t sp_output_ownership(const struct wally_psbt *psbt,
   return ownership;
 }
 
+static output_ownership_t classify_p2mr_output(const struct wally_psbt *psbt,
+                                               size_t i) {
+  output_ownership_t result = {0};
+  unsigned char our_fp[BIP32_KEY_FINGERPRINT_LEN];
+  unsigned char keypath[MAX_KEYPATH_TOTAL_DEPTH * 4 + 4];
+  size_t keypath_len = 0;
+  claim_t claim;
+  if (!key_get_fingerprint(our_fp))
+    return result;
+  bool named = p2mr_psbt_output_keypath(psbt, i, our_fp, keypath,
+                                        sizeof(keypath), &keypath_len);
+  if (p2mr_psbt_claim_output(psbt, i, &claim) == P2MR_PSBT_OK) {
+    set_output_claim(&result, &claim, keypath, keypath_len);
+    return result;
+  }
+  if (named) {
+    memcpy(result.raw_keypath, keypath, keypath_len);
+    result.raw_keypath_len = keypath_len;
+    result.ownership = PSBT_OWNERSHIP_EXPECTED_OWNED;
+  }
+  return result;
+}
+
 output_ownership_t psbt_classify_output(const struct wally_psbt *psbt, size_t i,
                                         bool is_testnet) {
   output_ownership_t result = {0};
@@ -451,6 +498,9 @@ output_ownership_t psbt_classify_output(const struct wally_psbt *psbt, size_t i,
   size_t out_script_len = 0;
   if (!output_script(psbt, i, &out_script, &out_script_len))
     return result;
+
+  if (p2mr_spk_is_p2mr(out_script, out_script_len))
+    return classify_p2mr_output(psbt, i);
 
   if (musig_psbt_claim(&psbt->outputs[i].taproot_leaf_paths, out_script,
                        out_script_len, &result.source)) {

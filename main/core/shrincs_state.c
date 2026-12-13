@@ -128,6 +128,14 @@ static bool read_counter(const char *ns, const char *key, uint16_t *counter) {
   return err == ESP_OK;
 }
 
+bool shrincs_state_can_reserve(const uint32_t *path, size_t path_depth) {
+  char ns[ID_NAME_LEN + 1], key[ID_NAME_LEN + 1];
+  uint16_t counter;
+  return shrincs_state_is_generated() &&
+         counter_names(path, path_depth, ns, key) &&
+         read_counter(ns, key, &counter) && counter < SHRINCS_STATEFUL_COUNT;
+}
+
 bool shrincs_state_reserve(const uint32_t *path, size_t path_depth,
                            uint16_t *counter_out) {
   char ns[ID_NAME_LEN + 1], key[ID_NAME_LEN + 1];

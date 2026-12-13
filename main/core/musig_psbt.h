@@ -23,7 +23,8 @@ KERN_WARN_UNUSED_RESULT bool musig_psbt_claim(const struct wally_map *tap_paths,
 /* One of our MuSig2 signatures (BIP-377, Signing, MuSig2): an input and the
  * BIP-373 key `participant | aggregate [| leaf_hash]`, the participant being
  * our key. The tr() internal musig() signs the key path, a leaf musig() the
- * leaf script it is pushed in (musig_leaves.h). */
+ * leaf script it is pushed in (musig_leaves.h), an mr() musig() always a P2MR
+ * leaf. */
 typedef struct {
   size_t input_index;
   const registry_entry_t *entry;
@@ -43,6 +44,8 @@ typedef struct {
   unsigned char leaf_hash[BNC_HASH_LEN];
   /* the input's TAP_LEAF_SCRIPT entry of the leaf, when it has one */
   size_t leaf_item;
+  /* a P2MR leaf: its PSBT_IN_P2MR_LEAF_SCRIPT has the leaf hash */
+  bool p2mr;
 } musig_slot_t;
 
 /* What the PSBT asks of our MuSig2 signatures, in increasing precedence. */

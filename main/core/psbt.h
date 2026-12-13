@@ -27,6 +27,8 @@ typedef enum {
   /* silent payment outputs beside a PSBT_IN_SIGHASH_TYPE other than
    * SIGHASH_ALL */
   PSBT_PARSE_SP_SIGHASH,
+  /* a P2MR or SHRINCS field that p2mr_fields_valid refuses */
+  PSBT_PARSE_P2MR,
 } psbt_parse_result_t;
 
 /* psbt_parse_payload, telling why a PSBT is refused. */
@@ -198,7 +200,8 @@ psbt_fee_is_trusted_for_signing(const struct wally_psbt *psbt,
                                 const psbt_amount_audit_t *audit,
                                 const bool *signing);
 
-// True when input i is spent with a taproot (BIP341) signature.
+// True when input i is spent with a taproot (BIP341) signature, a P2MR
+// input's included.
 KERN_WARN_UNUSED_RESULT bool
 psbt_input_is_taproot(const struct wally_psbt *psbt, size_t i);
 
@@ -309,6 +312,10 @@ typedef struct {
 // `psbt_sign_policy_t`. Callers must still check `partial_signing` upstream
 // (it gates whether to proceed at all when external inputs exist), since
 // that's a UX decision rather than a per-input one.
+// A P2MR input is signed once its registered mr() resolves to what it spends
+// (p2mr_psbt.h): its leaves with our secp256k1 keys, and with each SHRINCS
+// key of ours PSBT_IN_SHRINCS_DERIVATION lists; a SHRINCS key it gives under
+// our fingerprint that is not ours refuses the PSBT.
 // MuSig2 inputs follow BIP-377's MuSig2 rules (musig_psbt.h): in round 1
 // only our public nonces are added, and no signature of any kind. Our MuSig2
 // public nonces and partial signatures count as signatures added.
@@ -317,6 +324,28 @@ KERN_WARN_UNUSED_RESULT size_t psbt_sign(struct wally_psbt *psbt,
                                          bool is_testnet,
                                          psbt_sign_policy_t policy,
                                          psbt_sign_result_t *result);
+
+// psbt_sign in steps, for a caller that shows progress: psbt_sign_begin
+// classifies, refuses or signs everything but the SHRINCS signatures, each
+// psbt_sign_step makes one SHRINCS signature, and psbt_sign_finish tallies the
+// result, frees the session and returns what psbt_sign does. NULL when the
+// PSBT has no input or memory runs out; finish takes NULL.
+typedef struct psbt_sign_session psbt_sign_session_t;
+
+KERN_WARN_UNUSED_RESULT psbt_sign_session_t *
+psbt_sign_begin(struct wally_psbt *psbt, bool is_testnet,
+                psbt_sign_policy_t policy);
+
+// SHRINCS signatures left to make, and made and left
+KERN_WARN_UNUSED_RESULT size_t
+psbt_sign_pending(const psbt_sign_session_t *session);
+KERN_WARN_UNUSED_RESULT size_t
+psbt_sign_shrincs_total(const psbt_sign_session_t *session);
+
+void psbt_sign_step(psbt_sign_session_t *session);
+
+size_t psbt_sign_finish(psbt_sign_session_t *session,
+                        psbt_sign_result_t *result);
 
 // Trim a signed PSBT in place to the transaction, its signatures and what
 // finalizing it takes, in the version it came in. A silent payment PSBT keeps

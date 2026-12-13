@@ -155,6 +155,7 @@ void psbt_review_free(psbt_review_t *data) {
       free(data->outputs[i].sp_address);
     }
   free(data->outputs);
+  free(data->shrincs);
   memset(data, 0, sizeof(*data));
 }
 
@@ -222,6 +223,13 @@ bool psbt_review_collect(const struct wally_psbt *psbt, bool is_testnet,
   }
 
   free(values);
+
+  for (size_t i = 0; i < out->num_inputs; i++)
+    if (out->inputs[i].ownership == PSBT_OWNERSHIP_OWNED_SAFE &&
+        p2mr_input_is_p2mr(psbt, i) &&
+        p2mr_psbt_plan_shrincs(psbt, i, &out->shrincs, &out->num_shrincs) ==
+            P2MR_PSBT_ERR_INTERNAL)
+      goto fail;
 
   bool *signing = calloc(out->num_inputs, sizeof(*signing));
   if (!signing)

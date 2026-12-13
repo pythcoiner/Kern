@@ -1712,8 +1712,8 @@ static void test_output_destination(void) {
                     bare_ms, sizeof(bare_ms), PSBT_DEST_SCRIPT, NULL);
   check_destination("destination: P2A is an unknown witness program", p2a,
                     sizeof(p2a), PSBT_DEST_UNKNOWN_WITNESS, "bc1pfeessrawgf");
-  check_destination("destination: v2 32-byte program", v2_32, sizeof(v2_32),
-                    PSBT_DEST_UNKNOWN_WITNESS, "bc1z");
+  check_destination("destination: a P2MR output is an address", v2_32,
+                    sizeof(v2_32), PSBT_DEST_ADDRESS, "bc1z");
   check_destination("destination: v1 20-byte program", v1_20, sizeof(v1_20),
                     PSBT_DEST_UNKNOWN_WITNESS, "bc1p");
   check_destination("destination: v16 40-byte program", v16_40, sizeof(v16_40),

@@ -185,6 +185,8 @@ set(APP_CORE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_audit.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_classify.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_sign.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/p2mr_fields.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/p2mr_psbt.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_gate.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/musig_psbt.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/nonce_cache.c

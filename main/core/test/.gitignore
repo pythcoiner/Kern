@@ -57,4 +57,5 @@ test_shrincs_state
 test_shrincs_migrate
 test_shrincs_descriptor
 test_shrincs_issue
+test_p2mr_psbt
 kern_bip_nonces_cache/

@@ -464,6 +464,11 @@ void scan_review_psbt(lv_obj_t *parent, const uint8_t *data, size_t len,
                    scan_ctx.return_cb, 0);
     return;
   }
+  if (parsed == PSBT_PARSE_P2MR) {
+    scan_psbt_fail(SCAN_PSBT_INVALID, "Invalid P2MR or SHRINCS fields",
+                   scan_ctx.return_cb, 0);
+    return;
+  }
   finish_dispatch(NULL, len, parsed == PSBT_PARSE_OK, FORMAT_NONE);
 }
 

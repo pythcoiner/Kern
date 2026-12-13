@@ -2,6 +2,7 @@
 #define PSBT_REVIEW_H
 
 #include "../utils/attributes.h"
+#include "p2mr_psbt.h"
 #include "psbt.h"
 #include <stdbool.h>
 #include <stddef.h>
@@ -74,6 +75,9 @@ typedef struct {
   uint64_t first_dust_value;
   psbt_amount_audit_t amount_audit;
   bool fee_trusted;
+  /* The SHRINCS signatures signing makes, each stateful or stateless */
+  p2mr_shrincs_job_t *shrincs;
+  size_t num_shrincs;
 } psbt_review_t;
 
 /* Classify every input and output of `psbt`. On success caller must release

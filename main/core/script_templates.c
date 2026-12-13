@@ -170,7 +170,8 @@ char *script_template_address_from_spk(const unsigned char *script,
 
   if (script_type == WALLY_SCRIPT_TYPE_P2WPKH ||
       script_type == WALLY_SCRIPT_TYPE_P2WSH ||
-      script_type == WALLY_SCRIPT_TYPE_P2TR) {
+      script_type == WALLY_SCRIPT_TYPE_P2TR ||
+      script_type == WALLY_SCRIPT_TYPE_P2MR) {
     if (wally_addr_segwit_from_bytes(script, script_len, hrp, 0, &address) !=
         WALLY_OK)
       return NULL;

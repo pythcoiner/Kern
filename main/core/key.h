@@ -112,7 +112,8 @@ KERN_WARN_UNUSED_RESULT bool
 key_get_shrincs_seed(const uint32_t *path, size_t path_depth,
                      unsigned char seed_out[SHRINCS_SEED_LEN]);
 /* The SHRINCS public key at `path` of the loaded mnemonic, on the unbalanced
- * tree of depth 255. Runs the whole SHRINCS key generation. False when no
+ * tree of depth 255. Runs the whole SHRINCS key generation, once per path
+ * while the mnemonic stays loaded for the last 16 paths. False when no
  * mnemonic is loaded. */
 KERN_WARN_UNUSED_RESULT bool
 key_get_shrincs_public_key(const uint32_t *path, size_t path_depth,

@@ -41,6 +41,11 @@ KERN_WARN_UNUSED_RESULT bool shrincs_state_is_generated(void);
 KERN_WARN_UNUSED_RESULT bool shrincs_state_issue(const uint32_t *path,
                                                  size_t path_depth);
 
+/* Whether shrincs_state_reserve would give the key at `path` of the loaded
+ * seed a counter, without taking one. */
+KERN_WARN_UNUSED_RESULT bool shrincs_state_can_reserve(const uint32_t *path,
+                                                       size_t path_depth);
+
 /* Whether the key at `path` of the loaded seed may sign statefully. If so,
  * sets `*counter_out` to the counter to sign with, after committing the next
  * one to NVS. */

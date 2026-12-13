@@ -4,6 +4,7 @@
 #include "descriptor_keys.h"
 #include "key.h"
 #include "nonce_cache.h"
+#include "p2mr_psbt.h"
 #include "psbt_internal.h"
 #include "registry.h"
 #include "script_templates.h"
@@ -399,13 +400,28 @@ static bool leaf_in_output(const struct wally_map_item *leaf,
          (output[0] == 0x03) == (control[0] & 1);
 }
 
-static const struct wally_map_item *slot_leaf(const struct wally_psbt *psbt,
-                                              const musig_slot_t *slot) {
+/* The script of the slot's leaf: its TAP_LEAF_SCRIPT entry, or the
+ * PSBT_IN_P2MR_LEAF_SCRIPT of its leaf hash on a P2MR input. */
+static bool slot_leaf(const struct wally_psbt *psbt, const musig_slot_t *slot,
+                      const unsigned char **script, size_t *script_len) {
   const struct wally_map *leaves =
       &psbt->inputs[slot->input_index].taproot_leaf_scripts;
-  return slot->has_leaf_hash && slot->leaf_item < leaves->num_items
-             ? &leaves->items[slot->leaf_item]
-             : NULL;
+  p2mr_leaf_t p2mr_leaf;
+  if (!slot->has_leaf_hash)
+    return false;
+  if (slot->p2mr) {
+    if (!p2mr_psbt_find_leaf(psbt, slot->input_index, slot->leaf_hash,
+                             &p2mr_leaf))
+      return false;
+    *script = p2mr_leaf.script;
+    *script_len = p2mr_leaf.script_len;
+    return true;
+  }
+  if (slot->leaf_item >= leaves->num_items)
+    return false;
+  *script = leaves->items[slot->leaf_item].value;
+  *script_len = leaves->items[slot->leaf_item].value_len;
+  return true;
 }
 
 /* The key aggregation a slot signs with, checked against what it spends: for
@@ -420,13 +436,14 @@ static bool slot_key_agg(const struct wally_psbt *psbt,
   if (!musig_key_agg(slot->entry, slot->key_index, slot->multi_index,
                      slot->child_num, &cache, aggregate))
     return false;
-  const struct wally_map_item *leaf = slot_leaf(psbt, slot);
+  const unsigned char *script = NULL;
+  size_t script_len = 0;
   bool ok =
       slot->has_leaf_hash
-          ? leaf &&
+          ? slot_leaf(psbt, slot, &script, &script_len) &&
                 wally_musig_pubkey_get(cache, key, sizeof(key)) == WALLY_OK &&
-                script_template_pushes_key(leaf->value, leaf->value_len,
-                                           key + 1, EC_XONLY_PUBLIC_KEY_LEN)
+                script_template_pushes_key(script, script_len, key + 1,
+                                           EC_XONLY_PUBLIC_KEY_LEN)
           : apply_taproot_tweak(input, cache, key) &&
                 memcmp(key + 1, spk + 2, EC_XONLY_PUBLIC_KEY_LEN) == 0;
   if (!ok) {
@@ -533,6 +550,37 @@ add_leaf_slots(const struct wally_psbt_input *input, musig_slot_t *slot,
   return result;
 }
 
+/* The P2MR leaves of the input pushing the musig()'s key, each proven against
+ * the spent root when the PSBT was parsed (p2mr_fields.h). */
+static musig_psbt_result_t
+add_p2mr_leaf_slots(const struct wally_psbt_input *input, musig_slot_t *slot,
+                    const struct wally_musig_keyagg_cache *cache,
+                    const unsigned char *spk, const unsigned char *our_fp,
+                    musig_plan_t *plan) {
+  unsigned char key[EC_PUBLIC_KEY_LEN];
+  if (wally_musig_pubkey_get(cache, key, sizeof(key)) != WALLY_OK)
+    return MUSIG_PSBT_ERR_INTERNAL;
+  memcpy(slot->aggregate, key, EC_PUBLIC_KEY_LEN);
+  slot->has_leaf_hash = true;
+  slot->p2mr = true;
+  musig_psbt_result_t result = MUSIG_PSBT_OK;
+  for (size_t j = 0; result == MUSIG_PSBT_OK && j < input->unknowns.num_items;
+       j++) {
+    const struct wally_map_item *item = &input->unknowns.items[j];
+    unsigned char root[SHA256_LEN];
+    p2mr_leaf_t leaf;
+    if (!item->key_len || item->key[0] != PSBT_IN_P2MR_LEAF_SCRIPT ||
+        !p2mr_leaf_parse(item, &leaf) || !p2mr_leaf_root(&leaf, root) ||
+        memcmp(root, spk + 2, SHA256_LEN) != 0 ||
+        !script_template_pushes_key(leaf.script, leaf.script_len, key + 1,
+                                    EC_XONLY_PUBLIC_KEY_LEN))
+      continue;
+    memcpy(slot->leaf_hash, leaf.leaf_hash, SHA256_LEN);
+    result = add_own_participants(slot, our_fp, plan);
+  }
+  return result;
+}
+
 /* The slots of one musig() key of a claimed input, when the input carries the
  * aggregate's PSBT_IN_MUSIG2_PARTICIPANT_PUBKEYS, which is how a PSBT asks for
  * it: the key path for the tr() internal key (key index 0), every leaf pushing
@@ -561,7 +609,8 @@ add_key_slots(const struct wally_psbt *psbt, size_t input_index,
 
   musig_psbt_result_t result = MUSIG_PSBT_OK;
   size_t asked = 0;
-  if (key_index == 0) {
+  bool p2mr = p2mr_spk_is_p2mr(spk, WALLY_SCRIPTPUBKEY_P2MR_LEN);
+  if (key_index == 0 && !p2mr) {
     struct wally_musig_keyagg_cache *tweaked = NULL;
     if (!slot_key_agg(psbt, &slot, spk, &tweaked) ||
         wally_musig_pubkey_get(tweaked, slot.aggregate, EC_PUBLIC_KEY_LEN) !=
@@ -573,7 +622,8 @@ add_key_slots(const struct wally_psbt *psbt, size_t input_index,
       wally_psbt_input_find_musig2_pubkey(input, aggregate, EC_PUBLIC_KEY_LEN,
                                           &asked) == WALLY_OK &&
       asked)
-    result = key_index == 0
+    result = p2mr ? add_p2mr_leaf_slots(input, &slot, cache, spk, our_fp, plan)
+             : key_index == 0
                  ? add_own_participants(&slot, our_fp, plan)
                  : add_leaf_slots(input, &slot, cache, spk, our_fp, plan);
   wally_musig_keyagg_cache_free(cache);
@@ -587,9 +637,13 @@ static musig_psbt_result_t add_input_slots(const struct wally_psbt *psbt,
   unsigned char spk[WALLY_SCRIPTPUBKEY_P2TR_LEN];
   size_t spk_len = 0;
   claim_t claim;
-  if (!psbt_input_utxo_script(psbt, input_index, spk, sizeof(spk), &spk_len) ||
-      !musig_psbt_claim(&psbt->inputs[input_index].taproot_leaf_paths, spk,
-                        spk_len, &claim))
+  if (!psbt_input_utxo_script(psbt, input_index, spk, sizeof(spk), &spk_len))
+    return MUSIG_PSBT_OK;
+  if (p2mr_spk_is_p2mr(spk, spk_len)) {
+    if (p2mr_psbt_claim_input(psbt, input_index, &claim) != P2MR_PSBT_OK)
+      return MUSIG_PSBT_OK;
+  } else if (!musig_psbt_claim(&psbt->inputs[input_index].taproot_leaf_paths,
+                               spk, spk_len, &claim))
     return MUSIG_PSBT_OK;
 
   uint32_t num_keys = 0;
@@ -942,10 +996,11 @@ static musig_psbt_result_t leaf_sighash(const struct wally_psbt *psbt,
                                         const musig_slot_t *slot,
                                         uint32_t sighash_type,
                                         unsigned char *sighash) {
-  const struct wally_map_item *leaf = slot_leaf(psbt, slot);
+  const unsigned char *leaf = NULL;
+  size_t leaf_len = 0;
   uint64_t *values = calloc(psbt->num_inputs, sizeof(*values));
   struct wally_map scripts = {0};
-  bool ok = leaf && values &&
+  bool ok = slot_leaf(psbt, slot, &leaf, &leaf_len) && values &&
             wally_map_init(psbt->num_inputs, NULL, &scripts) == WALLY_OK;
   for (size_t i = 0; ok && i < psbt->num_inputs; i++) {
     unsigned char spk[PSBT_MAX_INNER_SCRIPT_LEN];
@@ -956,9 +1011,8 @@ static musig_psbt_result_t leaf_sighash(const struct wally_psbt *psbt,
   }
   ok = ok && wally_tx_get_btc_taproot_signature_hash(
                  tx, slot->input_index, &scripts, values, psbt->num_inputs,
-                 leaf->value, leaf->value_len, TAPSCRIPT_KEY_VERSION,
-                 WALLY_NO_CODESEPARATOR, NULL, 0, sighash_type, 0, sighash,
-                 SHA256_LEN) == WALLY_OK;
+                 leaf, leaf_len, TAPSCRIPT_KEY_VERSION, WALLY_NO_CODESEPARATOR,
+                 NULL, 0, sighash_type, 0, sighash, SHA256_LEN) == WALLY_OK;
   wally_map_clear(&scripts);
   free(values);
   return ok ? MUSIG_PSBT_OK : MUSIG_PSBT_ERR_INVALID;

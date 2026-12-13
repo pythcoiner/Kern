@@ -1,3 +1,4 @@
+#include "p2mr_fields.h"
 #include "psbt.h"
 #include "psbt_internal.h"
 #include <string.h>
@@ -124,8 +125,9 @@ void psbt_audit_input_values(const struct wally_psbt *psbt,
 bool psbt_input_is_taproot(const struct wally_psbt *psbt, size_t i) {
   uint32_t type = 0;
   return psbt &&
-         wally_psbt_get_input_signature_type(psbt, i, &type) == WALLY_OK &&
-         type == WALLY_SIGTYPE_SW_V1;
+         ((wally_psbt_get_input_signature_type(psbt, i, &type) == WALLY_OK &&
+           type == WALLY_SIGTYPE_SW_V1) ||
+          p2mr_input_is_p2mr(psbt, i));
 }
 
 bool psbt_fee_is_trusted_for_signing(const struct wally_psbt *psbt,
