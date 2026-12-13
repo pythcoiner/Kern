@@ -1,6 +1,7 @@
 // Dice Rolls Page - Generate mnemonic entropy from dice rolls
 
 #include "dice_rolls.h"
+#include "../../core/crypto_utils.h"
 #include "../../core/dice_mnemonic.h"
 #include "../../ui/dialog.h"
 #include "../../ui/input_helpers.h"
@@ -18,7 +19,6 @@
 
 #define MIN_ROLLS_12_WORDS 50
 #define MIN_ROLLS_24_WORDS 99
-#define MAX_ROLLS 256
 #define TARGET_ESTIMATED_ENTROPY_12_WORDS 128
 #define TARGET_ESTIMATED_ENTROPY_24_WORDS 256
 
@@ -33,7 +33,7 @@ static char *completed_mnemonic = NULL;
 
 static int total_words = 0;
 static int min_rolls = 0;
-static char rolls_string[MAX_ROLLS + 1];
+static char rolls_string[DICE_MNEMONIC_MAX_ROLLS + 1];
 static int rolls_count = 0;
 
 static void create_word_count_menu(void);
@@ -147,7 +147,7 @@ static void update_display(void) {
     lv_label_set_text(rolls_label, "_");
     ui_hide(truncate_label);
   } else {
-    char display[MAX_ROLLS + 2];
+    char display[DICE_MNEMONIC_MAX_ROLLS + 2];
     snprintf(display, sizeof(display), "%s_", rolls_string);
     lv_label_set_text(rolls_label, display);
     secure_memzero(display, sizeof(display));
@@ -224,7 +224,8 @@ static void dice_btnmatrix_event_cb(lv_event_t *e) {
     }
   } else {
     char dice_value = txt[0];
-    if (dice_value >= '1' && dice_value <= '6' && rolls_count < MAX_ROLLS) {
+    if (dice_value >= '1' && dice_value <= '6' &&
+        rolls_count < DICE_MNEMONIC_MAX_ROLLS) {
       rolls_string[rolls_count++] = dice_value;
       rolls_string[rolls_count] = '\0';
       update_display();
@@ -276,9 +277,14 @@ static bool generate_mnemonic_from_rolls(void) {
   if (rolls_count < min_rolls)
     return false;
 
+  unsigned char device_random[DICE_MNEMONIC_RANDOM_LEN];
   char *mnemonic = NULL;
-  if (!dice_mnemonic_from_rolls(rolls_string, (size_t)rolls_count, total_words,
-                                &mnemonic))
+  bool ok =
+      crypto_random_bytes(device_random, sizeof(device_random)) == CRYPTO_OK &&
+      dice_mnemonic_from_rolls(rolls_string, (size_t)rolls_count, device_random,
+                               total_words, &mnemonic);
+  secure_memzero(device_random, sizeof(device_random));
+  if (!ok)
     return false;
 
   SECURE_FREE_STRING(completed_mnemonic);

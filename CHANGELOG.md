@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- A mnemonic from dice rolls now mixes 32 bytes of device randomness into the SHA-256 of the rolls, so the rolls add to the device randomness rather than replace it. The same rolls on two devices no longer give the same mnemonic, which SHRINCS stateful signing needs: a device keeps the signing counters of the mnemonics it generated, and a second device generating the same mnemonic would reuse them. The dice mnemonic can no longer be reproduced from the rolls off-device, as 0.0.17 offered. The rolls' minimum count and entropy checks are unchanged
+
 ## [0.0.22] - 2026-11-17
 
 ### Added

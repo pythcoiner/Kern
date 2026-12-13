@@ -521,14 +521,19 @@ static check_status_t check_psbt_taproot(void) {
 
 static bool dice_matches(const char *rolls, size_t len, int words,
                          const char *want) {
+  unsigned char device_random[DICE_MNEMONIC_RANDOM_LEN];
+  for (size_t i = 0; i < sizeof(device_random); i++)
+    device_random[i] = (unsigned char)i;
   char *mnemonic = NULL;
-  bool ok = dice_mnemonic_from_rolls(rolls, len, words, &mnemonic) &&
-            str_matches("dice mnemonic", mnemonic, want);
+  bool ok =
+      dice_mnemonic_from_rolls(rolls, len, device_random, words, &mnemonic) &&
+      str_matches("dice mnemonic", mnemonic, want);
   SECURE_FREE_STRING(mnemonic);
   return ok;
 }
 
-/* Expected mnemonics from Python's hashlib and an independent BIP39 encoder. */
+/* Expected mnemonics from Python's hashlib and an independent BIP39 encoder,
+ * with the device randomness bytes 0x00 to 0x1f. */
 static check_status_t check_dice(void) {
   static const char *mixed =
       "12345612345612345612345612345612345612345612345612345612";
@@ -536,15 +541,15 @@ static check_status_t check_dice(void) {
   memset(ones, '1', sizeof(ones));
   bool ok =
       dice_matches(ones, 50, 12,
-                   "diet glad hat rural panther lawsuit act drop gallery urge "
-                   "where fit") &&
+                   "mushroom charge sting ceiling idle lunar grant multiply "
+                   "filter sibling couch coin") &&
       dice_matches(ones, 99, 24,
-                   "wheel erase puppy pistol chapter accuse carpet drop quote "
-                   "final attend near scrap satisfy limit style crunch person "
-                   "south inspire lunch meadow enact tattoo") &&
+                   "cry trick whale gauge hotel upset nuclear expose cheese "
+                   "flower snap quarter labor unusual lava rude heart naive "
+                   "monster couch rate topple night pass") &&
       dice_matches(mixed, strlen(mixed), 12,
-                   "chest spatial into brick once toast dog gallery battle "
-                   "flee stem miracle");
+                   "floor eternal slab spring dice room piano alone eagle "
+                   "sail reduce evil");
   return ok ? CHECK_PASS : CHECK_FAIL;
 }
 

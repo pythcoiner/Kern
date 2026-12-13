@@ -212,44 +212,50 @@ static void test_last_word_prefix_filters(void) {
     PASS();
 }
 
-/* Expected mnemonics from Python's hashlib and an independent BIP39 encoder. */
+/* Expected mnemonics from Python's hashlib and an independent BIP39 encoder,
+ * with the device randomness bytes 0x00 to 0x1f. */
 static void test_dice_mnemonic(void) {
-  TEST("dice_mnemonic_from_rolls: SHA-256 of the digits as BIP39 entropy");
+  TEST("dice_mnemonic_from_rolls: SHA-256 of the digits and the device "
+       "randomness as BIP39 entropy");
 
+  unsigned char device_random[DICE_MNEMONIC_RANDOM_LEN];
+  for (size_t i = 0; i < sizeof(device_random); i++)
+    device_random[i] = (unsigned char)i;
   static const struct {
     const char *rolls;
     int words;
     const char *want;
   } vectors[] = {
       {"11111111111111111111111111111111111111111111111111", 12,
-       "diet glad hat rural panther lawsuit act drop gallery urge where fit"},
+       "mushroom charge sting ceiling idle lunar grant multiply filter sibling "
+       "couch coin"},
       {"11111111111111111111111111111111111111111111111111111111111111111111"
        "1111111111111111111111111111111",
        24,
-       "wheel erase puppy pistol chapter accuse carpet drop quote final attend "
-       "near scrap satisfy limit style crunch person south inspire lunch "
-       "meadow enact tattoo"},
+       "cry trick whale gauge hotel upset nuclear expose cheese flower snap "
+       "quarter labor unusual lava rude heart naive monster couch rate topple "
+       "night pass"},
       {"12345612345612345612345612345612345612345612345612345612", 12,
-       "chest spatial into brick once toast dog gallery battle flee stem "
-       "miracle"},
+       "floor eternal slab spring dice room piano alone eagle sail reduce "
+       "evil"},
       {"66666666666666666666666666666666666666666666666666666666666666666666"
        "6666666666666666666666666666666",
        24,
-       "leave symbol nuclear chase dentist letter tape program illegal vague "
-       "suggest wife copy source soup jacket fee eager loyal zoo keep brisk "
-       "dynamic cradle"},
+       "document visit already best student cave soul cluster wine liar "
+       "already silver inside depart include bread rail balance spell abuse "
+       "swift liar vapor episode"},
       {"31415326535231332324626433232135622241311633333151652263143445323612"
        "1646622626233262263422534211166",
        24,
-       "goat lyrics ripple sunset gasp pair nothing advance shadow follow cave "
-       "chief fade useful park manual whisper brick face medal cannon fragile "
-       "feature unknown"},
+       "athlete slender snack alarm arrow equip stay find jealous vapor hub "
+       "cool cabin interest tumble sun agent breeze fruit vicious master "
+       "volume fluid aunt"},
   };
   for (size_t i = 0; i < sizeof(vectors) / sizeof(vectors[0]); i++) {
     char *mnemonic = NULL;
     bool ok =
         dice_mnemonic_from_rolls(vectors[i].rolls, strlen(vectors[i].rolls),
-                                 vectors[i].words, &mnemonic) &&
+                                 device_random, vectors[i].words, &mnemonic) &&
         strcmp(mnemonic, vectors[i].want) == 0;
     SECURE_FREE_STRING(mnemonic);
     if (!ok) {
@@ -257,10 +263,32 @@ static void test_dice_mnemonic(void) {
       return;
     }
   }
+
+  unsigned char other_random[DICE_MNEMONIC_RANDOM_LEN];
+  memset(other_random, 0xff, sizeof(other_random));
   char *mnemonic = NULL;
-  if (dice_mnemonic_from_rolls("123", 3, 18, &mnemonic) || mnemonic ||
-      dice_mnemonic_from_rolls("", 0, 12, &mnemonic) || mnemonic)
-    FAIL("an unsupported word count or no rolls should refuse");
+  bool ok = dice_mnemonic_from_rolls(vectors[0].rolls, strlen(vectors[0].rolls),
+                                     other_random, 12, &mnemonic) &&
+            strcmp(mnemonic, "bicycle glimpse helmet dinosaur horse again "
+                             "kick magnet shy repair oven salad") == 0;
+  SECURE_FREE_STRING(mnemonic);
+  if (!ok) {
+    FAIL("the same rolls with other device randomness give another mnemonic");
+    return;
+  }
+
+  char too_many[DICE_MNEMONIC_MAX_ROLLS + 1];
+  memset(too_many, '1', sizeof(too_many));
+  if (dice_mnemonic_from_rolls("123", 3, device_random, 18, &mnemonic) ||
+      mnemonic ||
+      dice_mnemonic_from_rolls("", 0, device_random, 12, &mnemonic) ||
+      mnemonic || dice_mnemonic_from_rolls("123", 3, NULL, 12, &mnemonic) ||
+      mnemonic ||
+      dice_mnemonic_from_rolls(too_many, sizeof(too_many), device_random, 12,
+                               &mnemonic) ||
+      mnemonic)
+    FAIL("an unsupported word count, no rolls, no device randomness or too "
+         "many rolls should refuse");
   else
     PASS();
 }
