@@ -8,6 +8,7 @@
 #include "../../core/psbt.h"
 #include "../../core/registry.h"
 #include "../../core/settings.h"
+#include "../../core/shrincs_descriptor.h"
 #include "../../core/shrincs_issue.h"
 #include "../../core/silent_payments.h"
 #include "../../core/sp_psbt.h"
@@ -79,7 +80,9 @@ static bip_flow_ctx_t ctx;
 static char *pending_verified_address = NULL;
 static char *pending_verified_uri = NULL;
 // What the verified address is, shown under the title
-static char pending_verify_caption[REGISTRY_ID_MAX_LEN + 32];
+#define COSIGNER_KEYS_NOTE "\nCosigner SHRINCS keys unverified"
+static char pending_verify_caption[REGISTRY_ID_MAX_LEN + 32 +
+                                   sizeof(COSIGNER_KEYS_NOTE)];
 static lv_obj_t *verify_address_detail = NULL;
 static lv_obj_t *verify_address_approve_btn = NULL;
 static bool signing_response_return_pending = false;
@@ -95,6 +98,18 @@ typedef struct {
 } shrincs_issuance_t;
 
 static shrincs_issuance_t issuance;
+
+// An mr() address with SHRINCS keys, resolved in a oneshot behind a progress
+// dialog
+typedef struct {
+  const registry_entry_t *entry;
+  uint32_t multi_index;
+  uint32_t child_num;
+  lv_obj_t *progress;
+  ui_oneshot_t next;
+} shrincs_address_t;
+
+static shrincs_address_t shrincs_address;
 
 static void destroy_verify_address_detail(void) {
   if (verify_address_detail) {
@@ -125,8 +140,16 @@ static void end_shrincs_issuance(void) {
   issuance = (shrincs_issuance_t){0};
 }
 
+static void end_shrincs_address(void) {
+  ui_oneshot_cancel(&shrincs_address.next);
+  if (shrincs_address.progress)
+    lv_obj_del(shrincs_address.progress);
+  shrincs_address = (shrincs_address_t){0};
+}
+
 static void cleanup_request(void) {
   end_shrincs_issuance();
+  end_shrincs_address();
   registry_clear_preferred();
   registry_sp_clear_named_scan_keys();
   free(ctx.request_mem);
@@ -911,10 +934,11 @@ static void show_descriptor_error(uint8_t error) {
   }
 }
 
-// The address at `path`, the path under the descriptor: the position in its
-// <a;b> tuple when it has several paths, then the index when it is ranged
-static bool address_from_entry_path(const registry_entry_t *entry,
-                                    const bip377_path *path, char **out) {
+// The address `path` names, the path under the descriptor: the position in
+// its <a;b> tuple when it has several paths, then the index when it is ranged
+static bool entry_path_indexes(const registry_entry_t *entry,
+                               const bip377_path *path, uint32_t *multi_index,
+                               uint32_t *child_num) {
   uint32_t features = 0;
   if (wally_descriptor_get_features(entry->desc, &features) != WALLY_OK)
     return false;
@@ -927,11 +951,18 @@ static bool address_from_entry_path(const registry_entry_t *entry,
     if (bip32_path_is_hardened(path->ptr[i]))
       return false;
   }
-  uint32_t multi_index = multipath ? path->ptr[0] : 0;
-  uint32_t child_num = ranged ? path->ptr[want - 1] : 0;
-  if (multi_index >= entry->num_paths)
-    return false;
-  return wally_descriptor_to_address(entry->desc, 0, multi_index, child_num, 0,
+  *multi_index = multipath ? path->ptr[0] : 0;
+  *child_num = ranged ? path->ptr[want - 1] : 0;
+  return *multi_index < entry->num_paths;
+}
+
+// The address at `path`, as entry_path_indexes reads it
+static bool address_from_entry_path(const registry_entry_t *entry,
+                                    const bip377_path *path, char **out) {
+  uint32_t multi_index = 0;
+  uint32_t child_num = 0;
+  return entry_path_indexes(entry, path, &multi_index, &child_num) &&
+         wally_descriptor_to_address(entry->desc, 0, multi_index, child_num, 0,
                                      out) == WALLY_OK;
 }
 
@@ -1108,23 +1139,13 @@ static void descriptor_address_caption(const char *alias,
     snprintf(out, out_len, "%s", alias);
 }
 
-static void verify_descriptor_address(const bip377_verify_address *req) {
-  const registry_entry_t *entry = NULL;
-  uint8_t error =
-      resolve_descriptor(req->descriptor_alias, req->descriptor, &entry);
-  if (error) {
-    show_descriptor_error(error);
-    return;
-  }
-  char *derived = NULL;
-  if (!address_from_entry_path(entry, &req->derivation_path, &derived) ||
-      !derived) {
-    show_error_response(BIP377_RESPONSE_ERROR_MALFORMED_REQUEST,
-                        "Path does not fit the descriptor");
-    return;
-  }
+// Checks `derived`, the address `req` names under `entry`, against the
+// request's address, then shows it. `cosigner_keys`: SHRINCS keys of other
+// signers went in as the request gave them.
+static void show_descriptor_address(const bip377_verify_address *req,
+                                    const registry_entry_t *entry,
+                                    const char *derived, bool cosigner_keys) {
   char *address = strdup(derived);
-  wally_free_string(derived);
   if (!address) {
     show_error_response(BIP377_RESPONSE_ERROR_INTERNAL, "Out of memory");
     return;
@@ -1154,8 +1175,99 @@ static void verify_descriptor_address(const bip377_verify_address *req) {
   }
   char caption[sizeof(pending_verify_caption)];
   descriptor_address_caption(req->descriptor_alias, entry,
-                             &req->derivation_path, caption, sizeof(caption));
+                             &req->derivation_path, caption,
+                             sizeof(caption) - sizeof(COSIGNER_KEYS_NOTE) + 1);
+  if (cosigner_keys)
+    strcat(caption, COSIGNER_KEYS_NOTE);
   show_verified_address(address, "bitcoin:", caption);
+}
+
+static void shrincs_resolve_error(shrincs_resolve_result_t result) {
+  switch (result) {
+  case SHRINCS_RESOLVE_ERR_MISSING_KEY:
+    show_error_response(BIP377_RESPONSE_ERROR_MALFORMED_REQUEST,
+                        "No SHRINCS key given for a cosigner key");
+    break;
+  case SHRINCS_RESOLVE_ERR_NOT_OURS:
+    show_error_response(BIP377_RESPONSE_ERROR_ADDRESS_MISMATCH,
+                        "SHRINCS key is not this device's");
+    break;
+  case SHRINCS_RESOLVE_ERR_PATH:
+    show_error_response(BIP377_RESPONSE_ERROR_MALFORMED_REQUEST,
+                        "Path does not fit the descriptor");
+    break;
+  case SHRINCS_RESOLVE_OK:
+  case SHRINCS_RESOLVE_ERR_INTERNAL:
+  default:
+    show_error_response(BIP377_RESPONSE_ERROR_INTERNAL, "Address failed");
+    break;
+  }
+}
+
+// The request's SHRINCS_KEYS go in as given, ours checked against our keys
+static void shrincs_address_cb(lv_timer_t *timer) {
+  (void)timer;
+  const bip377_verify_address *req = &ctx.request->body.verify_address;
+  const bip377_shrincs_key_entry_list *given = &req->shrincs_keys;
+  shrincs_descriptor_key_t *keys = calloc(given->len, sizeof(*keys));
+  shrincs_descriptor_output_t output = {0};
+  shrincs_resolve_result_t result = SHRINCS_RESOLVE_ERR_INTERNAL;
+  if (keys || !given->len) {
+    for (size_t i = 0; i < given->len; i++) {
+      memcpy(keys[i].fingerprint, given->ptr[i].fingerprint,
+             sizeof(keys[i].fingerprint));
+      keys[i].path = given->ptr[i].derivation_path.ptr;
+      keys[i].path_len = given->ptr[i].derivation_path.len;
+      keys[i].key = given->ptr[i].key;
+    }
+    result = shrincs_descriptor_resolve(
+        shrincs_address.entry->desc, shrincs_address.multi_index,
+        shrincs_address.child_num, keys, given->len, &output);
+  }
+  free(keys);
+  const registry_entry_t *entry = shrincs_address.entry;
+  end_shrincs_address();
+  if (result == SHRINCS_RESOLVE_OK)
+    show_descriptor_address(req, entry, output.address, output.foreign_keys);
+  else
+    shrincs_resolve_error(result);
+  wally_free_string(output.address);
+}
+
+static void verify_descriptor_address(const bip377_verify_address *req) {
+  const registry_entry_t *entry = NULL;
+  uint8_t error =
+      resolve_descriptor(req->descriptor_alias, req->descriptor, &entry);
+  if (error) {
+    show_descriptor_error(error);
+    return;
+  }
+  uint32_t features = 0;
+  if (wally_descriptor_get_features(entry->desc, &features) == WALLY_OK &&
+      (features & WALLY_MS_IS_SHRINCS)) {
+    end_shrincs_address();
+    if (!entry_path_indexes(entry, &req->derivation_path,
+                            &shrincs_address.multi_index,
+                            &shrincs_address.child_num)) {
+      show_error_response(BIP377_RESPONSE_ERROR_MALFORMED_REQUEST,
+                          "Path does not fit the descriptor");
+      return;
+    }
+    shrincs_address.entry = entry;
+    shrincs_address.progress = dialog_show_progress(
+        "Verify Address", "Generating SHRINCS keys...", DIALOG_STYLE_OVERLAY);
+    ui_oneshot_start(&shrincs_address.next, shrincs_address_cb, 50);
+    return;
+  }
+  char *derived = NULL;
+  if (!address_from_entry_path(entry, &req->derivation_path, &derived) ||
+      !derived) {
+    show_error_response(BIP377_RESPONSE_ERROR_MALFORMED_REQUEST,
+                        "Path does not fit the descriptor");
+    return;
+  }
+  show_descriptor_address(req, entry, derived, false);
+  wally_free_string(derived);
 }
 
 static bool is_sp_regtest_address(const char *address) {

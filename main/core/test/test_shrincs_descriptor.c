@@ -291,6 +291,30 @@ static void test_definite(void) {
                  "1/0", '3', 1, 0, ADDR_10);
 }
 
+/* Address Verification's DERIV is the multipath position then the index: 1/7
+ * of a descriptor with <0;1> and <2;3> keys takes the paths 1/7 and 3/7. The
+ * address is rust-miniscript's, as for ADDR_00. */
+static void test_position(void) {
+  struct wally_descriptor *desc = parse(
+      "mr({pk([73c5da0a/87'/0'/0'/0]" OUR_XPUB "/<0;1>/*),and_v(v:shrincs([dead"
+      "beef/87'/0'/0'/0]<2;3>/*),pk([deadbeef/87'/0'/1'/0]" COSIGNER_XPUB
+      "/<0;1>/*))})");
+  static const uint32_t step_3[] = {H(87), H(0), H(0), 0, 3, 7};
+  static const uint32_t step_1[] = {H(87), H(0), H(0), 0, 1, 7};
+  unsigned char key[SHRINCS_PUBKEY_LEN];
+  memset(key, 0x44, sizeof(key));
+  shrincs_descriptor_key_t at_3 = cosigner(step_3, key);
+  shrincs_descriptor_key_t at_1 = cosigner(step_1, key);
+  check_output("position 1, index 7", desc, 1, 7, &at_3, 1,
+               "bc1zs0q84hrsn6wgtcy4l7tt5vjxy2hk9vedvg2hcxl84fn38fs2enhsm25fd3",
+               "522083c07adc709e9c85e095ff96ba324622af62b32d62157c1be7aa6713a6"
+               "0accef",
+               true, 0);
+  check("position 1 of <2;3> is step 3, not 1",
+        resolve(desc, 1, 7, &at_1, 1) == SHRINCS_RESOLVE_ERR_MISSING_KEY);
+  wally_descriptor_free(desc);
+}
+
 static void test_no_mnemonic(void) {
   key_unload();
   struct wally_descriptor *desc = parse(MR_DESC);
@@ -354,6 +378,7 @@ int main(void) {
   test_key_path();
   test_resolve();
   test_definite();
+  test_position();
   test_stand_in();
   test_no_mnemonic();
 
