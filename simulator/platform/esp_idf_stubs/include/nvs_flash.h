@@ -1,9 +1,9 @@
 #pragma once
 
 #include "esp_err.h"
+#include "nvs.h"
 #include <stdint.h>
 
-#define NVS_DEFAULT_PART_NAME "nvs"
 #define NVS_KEY_SIZE 32
 
 typedef struct {

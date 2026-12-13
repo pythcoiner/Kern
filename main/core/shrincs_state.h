@@ -1,0 +1,43 @@
+#ifndef SHRINCS_STATE_H
+#define SHRINCS_STATE_H
+
+#include "../utils/attributes.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* The stateful signing state of SHRINCS keys, in NVS, never in a backup or an
+ * export.
+ *
+ * A key of the loaded mnemonic signs statefully only when the mnemonic was
+ * generated on this device and this device issued the key: its counter record
+ * holds the next unused counter, committed before a signature uses one. Every
+ * other case, a failed NVS read or write included, signs stateless.
+ *
+ * NVS layout, every name 15 characters at most:
+ *  - namespace "shrincs_gen", key "g" + hex(mnemonic ID): u8 1, the mnemonic
+ *    was generated on this device;
+ *  - namespace "s" + hex(mnemonic ID), every passphrase of the mnemonic: key
+ *    "c" + hex of the first 7 bytes of SHA-256("kern/shrincs/key" || seed ID
+ *    || path as big-endian u32), u16 next unused counter, 256 once exhausted.
+ * The IDs are key_get_shrincs_mnemonic_id and key_get_shrincs_seed_id. */
+
+/* Records the loaded mnemonic as generated on this device. */
+KERN_WARN_UNUSED_RESULT bool shrincs_state_mark_generated(void);
+
+/* Creates the counter record of the key at `path` of the loaded seed at 0,
+ * when it has none. An existing record is kept as is. */
+KERN_WARN_UNUSED_RESULT bool shrincs_state_issue(const uint32_t *path,
+                                                 size_t path_depth);
+
+/* Whether the key at `path` of the loaded seed may sign statefully. If so,
+ * sets `*counter_out` to the counter to sign with, after committing the next
+ * one to NVS. */
+KERN_WARN_UNUSED_RESULT bool shrincs_state_reserve(const uint32_t *path,
+                                                   size_t path_depth,
+                                                   uint16_t *counter_out);
+
+/* Deletes every SHRINCS state record, of every mnemonic. */
+KERN_WARN_UNUSED_RESULT bool shrincs_state_erase_all(void);
+
+#endif // SHRINCS_STATE_H

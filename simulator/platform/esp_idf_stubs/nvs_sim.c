@@ -42,9 +42,8 @@ const char *sim_nvs_get_data_dir(void) {
 
 #define NVS_MAX_HANDLES  16
 #define NVS_MAX_KEY_LEN  15
-#define NVS_TYPE_U8      0x01
-#define NVS_TYPE_U16     0x02
-#define NVS_TYPE_BLOB    0x03
+/* The entry types of the file format, the ESP-IDF values but for blobs */
+#define NVS_TYPE_BLOB_SIM 0x03
 
 /* -------------------------------------------------------------------------- */
 /* In-memory key-value list                                                    */
@@ -235,13 +234,24 @@ esp_err_t nvs_open(const char *namespace_name, nvs_open_mode_t open_mode,
     }
     if (idx < 0) return ESP_ERR_NVS_INVALID_HANDLE;
 
+    /* As on the device: a read-only open needs the namespace, a read-write
+     * one creates it */
+    char filepath[256];
+    snprintf(filepath, sizeof(filepath), "%s/%s.nvs", nvs_dir(),
+             namespace_name);
+    if (access(filepath, F_OK) != 0) {
+        if (open_mode == NVS_READONLY) return ESP_ERR_NVS_NOT_FOUND;
+        FILE *f = fopen(filepath, "wb");
+        if (!f) return ESP_FAIL;
+        fclose(f);
+    }
+
     nvs_handle_impl_t *h = &s_handles[idx];
     memset(h, 0, sizeof(*h));
     strncpy(h->ns, namespace_name, sizeof(h->ns) - 1);
     h->mode = open_mode;
     h->used = true;
-    snprintf(h->filepath, sizeof(h->filepath), "%s/%s.nvs",
-             nvs_dir(), namespace_name);
+    memcpy(h->filepath, filepath, sizeof(h->filepath));
 
     load_from_file(h);
 
@@ -354,7 +364,7 @@ esp_err_t nvs_set_u16(nvs_handle_t handle, const char *key, uint16_t value) {
 esp_err_t nvs_set_blob(nvs_handle_t handle, const char *key, const void *value,
                        size_t length) {
     if (length > 65535) return ESP_ERR_INVALID_SIZE;
-    return nvs_set_raw(handle, key, NVS_TYPE_BLOB, (const uint8_t *)value,
+    return nvs_set_raw(handle, key, NVS_TYPE_BLOB_SIM, (const uint8_t *)value,
                        (uint16_t)length);
 }
 
@@ -397,7 +407,7 @@ esp_err_t nvs_get_blob(nvs_handle_t handle, const char *key, void *out_value,
     if (!key) return ESP_ERR_INVALID_ARG;
     nvs_entry_t *e = find_entry(&s_handles[idx], key);
     if (!e) return ESP_ERR_NVS_NOT_FOUND;
-    if (e->type != NVS_TYPE_BLOB) return ESP_FAIL;
+    if (e->type != NVS_TYPE_BLOB_SIM) return ESP_FAIL;
     if (!out_value) {
         /* Size query */
         *length = e->value_len;
@@ -410,4 +420,97 @@ esp_err_t nvs_get_blob(nvs_handle_t handle, const char *key, void *out_value,
     memcpy(out_value, e->value, e->value_len);
     *length = e->value_len;
     return ESP_OK;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Entry iteration                                                             */
+/* -------------------------------------------------------------------------- */
+
+/* A snapshot of the matching entries, taken by nvs_entry_find */
+struct nvs_opaque_iterator_t {
+    nvs_entry_info_t *entries;
+    size_t            count;
+    size_t            next;
+};
+
+static nvs_type_t entry_type(uint8_t type) {
+    return type == NVS_TYPE_BLOB_SIM ? NVS_TYPE_BLOB : (nvs_type_t)type;
+}
+
+static bool append_namespace(struct nvs_opaque_iterator_t *it, const char *ns,
+                             nvs_type_t type) {
+    nvs_handle_impl_t h;
+    memset(&h, 0, sizeof(h));
+    snprintf(h.filepath, sizeof(h.filepath), "%s/%s.nvs", nvs_dir(), ns);
+    load_from_file(&h);
+    bool ok = true;
+    for (nvs_entry_t *e = h.entries; e; e = e->next) {
+        if (type != NVS_TYPE_ANY && entry_type(e->type) != type)
+            continue;
+        nvs_entry_info_t *grown =
+            realloc(it->entries, (it->count + 1) * sizeof(*grown));
+        if (!grown) {
+            ok = false;
+            break;
+        }
+        it->entries = grown;
+        nvs_entry_info_t *info = &it->entries[it->count++];
+        memset(info, 0, sizeof(*info));
+        snprintf(info->namespace_name, sizeof(info->namespace_name), "%s", ns);
+        snprintf(info->key, sizeof(info->key), "%s", e->key);
+        info->type = entry_type(e->type);
+    }
+    free_entries(&h);
+    return ok;
+}
+
+esp_err_t nvs_entry_find(const char *part_name, const char *namespace_name,
+                         nvs_type_t type, nvs_iterator_t *output_iterator) {
+    if (!part_name || !output_iterator) return ESP_ERR_INVALID_ARG;
+    *output_iterator = NULL;
+    struct nvs_opaque_iterator_t *it = calloc(1, sizeof(*it));
+    if (!it) return ESP_ERR_NO_MEM;
+    bool ok = true;
+    DIR *d = opendir(nvs_dir());
+    if (d) {
+        struct dirent *ent;
+        while (ok && (ent = readdir(d)) != NULL) {
+            size_t nlen = strlen(ent->d_name);
+            if (nlen <= 4 || strcmp(ent->d_name + nlen - 4, ".nvs") != 0)
+                continue;
+            char ns[256];
+            snprintf(ns, sizeof(ns), "%.*s", (int)(nlen - 4), ent->d_name);
+            if (namespace_name && strcmp(ns, namespace_name) != 0)
+                continue;
+            ok = append_namespace(it, ns, type);
+        }
+        closedir(d);
+    }
+    if (!ok || it->count == 0) {
+        nvs_release_iterator(it);
+        return ok ? ESP_ERR_NVS_NOT_FOUND : ESP_ERR_NO_MEM;
+    }
+    *output_iterator = it;
+    return ESP_OK;
+}
+
+esp_err_t nvs_entry_next(nvs_iterator_t *iterator) {
+    if (!iterator || !*iterator) return ESP_ERR_INVALID_ARG;
+    if (++(*iterator)->next < (*iterator)->count) return ESP_OK;
+    nvs_release_iterator(*iterator);
+    *iterator = NULL;
+    return ESP_ERR_NVS_NOT_FOUND;
+}
+
+esp_err_t nvs_entry_info(const nvs_iterator_t iterator,
+                         nvs_entry_info_t *out_info) {
+    if (!iterator || !out_info) return ESP_ERR_INVALID_ARG;
+    *out_info = iterator->entries[iterator->next];
+    return ESP_OK;
+}
+
+void nvs_release_iterator(nvs_iterator_t iterator) {
+    if (!iterator) return;
+    free(iterator->entries);
+    free(iterator);
 }

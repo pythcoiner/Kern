@@ -21,6 +21,8 @@ static const char *TAG = "key";
 #define KEY_SHRINCS_CHILD_PREFIX 0x00
 #define KEY_SHRINCS_KEYGEN_PREFIX 0x01
 #define KEY_SHRINCS_K_LEN 32
+#define KEY_SHRINCS_MNEMONIC_ID_TAG "kern/shrincs/mnemonic"
+#define KEY_SHRINCS_SEED_ID_TAG "kern/shrincs/seed"
 
 static struct ext_key *master_key = NULL;
 static unsigned char fingerprint[BIP32_KEY_FINGERPRINT_LEN];
@@ -524,4 +526,44 @@ bool key_get_shrincs_public_key(const uint32_t *path, size_t path_depth,
   shrincs_keygen(seed, pubkey_out);
   secure_memzero(seed, sizeof(seed));
   return true;
+}
+
+/* The first KEY_SHRINCS_ID_LEN bytes of SHA-256(tag || data) */
+static bool shrincs_id(const char *tag, const unsigned char *data,
+                       size_t data_len,
+                       unsigned char id_out[KEY_SHRINCS_ID_LEN]) {
+  /* the longest tag, then the longest data: a node */
+  unsigned char
+      preimage[sizeof(KEY_SHRINCS_MNEMONIC_ID_TAG) + KEY_SHRINCS_NODE_LEN];
+  unsigned char hash[SHA256_LEN];
+  size_t tag_len = strlen(tag);
+  if (!id_out || tag_len + data_len > sizeof(preimage))
+    return false;
+  memcpy(preimage, tag, tag_len);
+  memcpy(preimage + tag_len, data, data_len);
+  bool ok = wally_sha256(preimage, tag_len + data_len, hash, sizeof(hash)) ==
+            WALLY_OK;
+  if (ok)
+    memcpy(id_out, hash, KEY_SHRINCS_ID_LEN);
+  secure_memzero(preimage, sizeof(preimage));
+  secure_memzero(hash, sizeof(hash));
+  return ok;
+}
+
+bool key_get_shrincs_mnemonic_id(unsigned char id_out[KEY_SHRINCS_ID_LEN]) {
+  if (!key_loaded)
+    return false;
+  unsigned char entropy[BIP39_ENTROPY_MAX_LEN];
+  size_t entropy_len = 0;
+  bool ok =
+      kern_bip39_mnemonic_to_bytes(NULL, stored_mnemonic, entropy,
+                                   sizeof(entropy), &entropy_len) == WALLY_OK &&
+      shrincs_id(KEY_SHRINCS_MNEMONIC_ID_TAG, entropy, entropy_len, id_out);
+  secure_memzero(entropy, sizeof(entropy));
+  return ok;
+}
+
+bool key_get_shrincs_seed_id(unsigned char id_out[KEY_SHRINCS_ID_LEN]) {
+  return key_loaded && shrincs_id(KEY_SHRINCS_SEED_ID_TAG, shrincs_root,
+                                  KEY_SHRINCS_NODE_LEN, id_out);
 }

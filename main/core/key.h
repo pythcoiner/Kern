@@ -11,6 +11,8 @@
 #define KEY_MAX_DERIVATION_DEPTH 10
 /* A SHRINCS derivation node: its key k, then its chain code c */
 #define KEY_SHRINCS_NODE_LEN 64
+/* The SHRINCS state identities of a mnemonic and of a seed */
+#define KEY_SHRINCS_ID_LEN 7
 
 KERN_WARN_UNUSED_RESULT bool key_is_loaded(void);
 /* Owned mnemonic/private-key allocations require internal RAM on firmware.
@@ -112,5 +114,15 @@ key_get_shrincs_seed(const uint32_t *path, size_t path_depth,
 KERN_WARN_UNUSED_RESULT bool
 key_get_shrincs_public_key(const uint32_t *path, size_t path_depth,
                            unsigned char pubkey_out[SHRINCS_PUBKEY_LEN]);
+/* The first 7 bytes of SHA-256("kern/shrincs/mnemonic" || BIP-39 entropy) of
+ * the loaded mnemonic: one identity for every passphrase. False when no
+ * mnemonic is loaded. */
+KERN_WARN_UNUSED_RESULT bool
+key_get_shrincs_mnemonic_id(unsigned char id_out[KEY_SHRINCS_ID_LEN]);
+/* The first 7 bytes of SHA-256("kern/shrincs/seed" || SHRINCS root) of the
+ * loaded seed: one identity per passphrase. False when no mnemonic is
+ * loaded. */
+KERN_WARN_UNUSED_RESULT bool
+key_get_shrincs_seed_id(unsigned char id_out[KEY_SHRINCS_ID_LEN]);
 
 #endif // KEY_H

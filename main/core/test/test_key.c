@@ -747,6 +747,31 @@ static void test_shrincs_root_wiped_on_unload(void) {
   secure_memzero(root, sizeof(root));
 }
 
+/* The SHRINCS state identities: the mnemonic's for every passphrase, the
+ * seed's per passphrase */
+static void test_shrincs_state_ids(void) {
+  unsigned char id[KEY_SHRINCS_ID_LEN];
+  check("SHRINCS IDs refused when no mnemonic is loaded",
+        !key_get_shrincs_mnemonic_id(id) && !key_get_shrincs_seed_id(id));
+  check("SHRINCS IDs of the test mnemonic",
+        key_load_from_mnemonic(TEST_MNEMONIC, "", false) &&
+            key_get_shrincs_mnemonic_id(id) &&
+            hex_is(id, sizeof(id), "04cf9d6ebdef7d") &&
+            key_get_shrincs_seed_id(id) &&
+            hex_is(id, sizeof(id), "bbe389017af487"));
+  check("SHRINCS IDs with a passphrase: same mnemonic ID, other seed ID",
+        key_load_from_mnemonic(TEST_MNEMONIC, "TREZOR", false) &&
+            key_get_shrincs_mnemonic_id(id) &&
+            hex_is(id, sizeof(id), "04cf9d6ebdef7d") &&
+            key_get_shrincs_seed_id(id) &&
+            hex_is(id, sizeof(id), "fc25f59ff5f406"));
+  check("SHRINCS mnemonic ID of the 24-word test mnemonic",
+        key_load_from_mnemonic(TEST_MNEMONIC_24, "", false) &&
+            key_get_shrincs_mnemonic_id(id) &&
+            hex_is(id, sizeof(id), "db7a310ca7a3d3"));
+  key_unload();
+}
+
 static void other_free(void *p) { free(p); }
 
 /* Secret operations rely on libwally's free_fn releasing kern_secret_alloc
@@ -867,6 +892,7 @@ int main(void) {
   test_shrincs_derivation();
   test_shrincs_loaded_keys();
   test_shrincs_root_wiped_on_unload();
+  test_shrincs_state_ids();
   printf("\nResults: %d passed, %d failed\n", tests_run - tests_failed,
          tests_failed);
   return tests_failed == 0 ? 0 : 1;

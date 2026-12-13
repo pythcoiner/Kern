@@ -6,6 +6,7 @@
 #include "nonce_cache.h"
 #include "pin_attempt.h"
 #include "settings.h"
+#include "shrincs_state.h"
 #include "storage.h"
 
 #include <esp_efuse.h>
@@ -446,6 +447,10 @@ void pin_wipe_all(void) {
   // MuSig2 nonce cache sessions
   if (!nonce_cache_erase())
     ESP_LOGE(TAG, "Nonce cache erase failed");
+
+  // SHRINCS signing state
+  if (!shrincs_state_erase_all())
+    ESP_LOGE(TAG, "SHRINCS state erase failed");
 
   // Wipe flash storage. storage_wipe_flash() erases the partition directly, so
   // a failed mount does not stop it - log and go on rather than skipping it.

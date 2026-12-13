@@ -114,6 +114,7 @@ esp_err_t nvs_secure_provision(void) {
   pin_deinit();
   settings_deinit();
   nvs_flash_deinit();
+  // Drops the SHRINCS state too: those keys then sign stateless
   nvs_flash_erase();
 
   esp_err_t err = secure_init_default();

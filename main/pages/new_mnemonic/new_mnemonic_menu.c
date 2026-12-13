@@ -1,6 +1,7 @@
 // New Mnemonic Menu Page
 
 #include "new_mnemonic_menu.h"
+#include "../../core/shrincs_state.h"
 #include "../../ui/assets/icons.h"
 #include "../../ui/dialog.h"
 #include "../../ui/menu.h"
@@ -13,9 +14,12 @@
 #include "../shared/mnemonic_editor.h"
 #include "dice_rolls.h"
 #include "entropy_from_camera.h"
+#include <esp_log.h>
 #include <lvgl.h>
 #include <stdlib.h>
 #include <string.h>
+
+static const char *TAG = "new_mnemonic";
 
 static ui_menu_t *new_mnemonic_menu = NULL;
 static lv_obj_t *new_mnemonic_menu_screen = NULL;
@@ -30,15 +34,16 @@ static void return_from_entropy_from_camera_cb(void);
 static void return_from_manual_input_cb(void);
 static void return_from_mnemonic_editor_cb(void);
 static void success_from_key_confirmation_cb(void);
+static void success_from_generated_cb(void);
 
 static void return_from_dice_rolls_cb(void) {
   char *mnemonic = dice_rolls_get_completed_mnemonic();
   dice_rolls_page_destroy();
 
   if (mnemonic) {
-    mnemonic_editor_page_create(
-        lv_screen_active(), return_from_mnemonic_editor_cb,
-        success_from_key_confirmation_cb, mnemonic, true);
+    mnemonic_editor_page_create(lv_screen_active(),
+                                return_from_mnemonic_editor_cb,
+                                success_from_generated_cb, mnemonic, true);
     mnemonic_editor_page_show();
     SECURE_FREE_STRING(mnemonic);
   } else {
@@ -51,9 +56,9 @@ static void return_from_entropy_from_camera_cb(void) {
   entropy_from_camera_page_destroy();
 
   if (mnemonic) {
-    mnemonic_editor_page_create(
-        lv_screen_active(), return_from_mnemonic_editor_cb,
-        success_from_key_confirmation_cb, mnemonic, true);
+    mnemonic_editor_page_create(lv_screen_active(),
+                                return_from_mnemonic_editor_cb,
+                                success_from_generated_cb, mnemonic, true);
     mnemonic_editor_page_show();
     SECURE_FREE_STRING(mnemonic);
   } else {
@@ -79,6 +84,14 @@ static void success_from_key_confirmation_cb(void) {
   new_mnemonic_menu_page_destroy();
   home_page_create(lv_screen_active());
   home_page_show();
+}
+
+/* A mnemonic from dice rolls or the camera is now the loaded key. Words typed
+ * through "From Words" are not recorded: their SHRINCS keys sign stateless. */
+static void success_from_generated_cb(void) {
+  if (!shrincs_state_mark_generated())
+    ESP_LOGE(TAG, "Failed to record the mnemonic as generated");
+  success_from_key_confirmation_cb();
 }
 
 static void (*pending_action)(void) = NULL;
