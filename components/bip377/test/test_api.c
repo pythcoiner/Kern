@@ -47,12 +47,12 @@ static void test_decode_rules(void) {
   void *mem;
   const bip377_request *r;
 
-  /* TYPE 0x06 is reserved: unknown to the decoder, unreadable as a header */
-  const uint8_t reserved_type[] = {HEADER(0x06)};
+  /* TYPE 0x08 is unknown to the decoder, unreadable as a header */
+  const uint8_t unknown_type[] = {HEADER(0x08)};
   bip377_header header;
-  CHECK(measure(reserved_type, sizeof(reserved_type)) ==
+  CHECK(measure(unknown_type, sizeof(unknown_type)) ==
         BIP377_ERR_UNKNOWN_MESSAGE_TYPE);
-  CHECK(!bip377_request_header(reserved_type, sizeof(reserved_type), &header));
+  CHECK(!bip377_request_header(unknown_type, sizeof(unknown_type), &header));
   CHECK(header.message_type == BIP377_MESSAGE_UNREADABLE_REQUEST);
 
   const uint8_t version_zero[] = {'B', 'I',  'P',  '3',  '7',
@@ -145,6 +145,37 @@ static void test_decode_rules(void) {
     CHECK(strcmp(req->descriptor_alias, "a") == 0);
     CHECK(req->address == NULL && req->descriptor == NULL);
     CHECK(req->proof.ptr != NULL && req->proof.len == 0);
+  }
+  free(mem);
+
+  /* Nonce Preparation: no SESSION_ID, a SESSION_REF of 0x52, no descriptor,
+   * MAX_INPUTS 1, the master key, START 0, no END */
+  const uint8_t ref_without_id[] = {HEADER(0x06), 0x00, 0x01, 0x52, 0x52, 0x52,
+                                    0x52,         0x00, 0x00, 0x00, 0x00, 0x01,
+                                    0x00,         0x00, 0x00, 0x00, 0x00, 0x00};
+  CHECK(measure(ref_without_id, sizeof(ref_without_id)) ==
+        BIP377_ERR_SESSION_REF_WITHOUT_ID);
+
+  /* No session, no descriptor, MAX_INPUTS 0, the master key, START 0, no END */
+  const uint8_t zero_inputs[] = {HEADER(0x06), 0x00, 0x00, 0x00, 0x00,
+                                 0x00,         0x00, 0x00, 0x00, 0x00,
+                                 0x00,         0x00, 0x00, 0x00};
+  CHECK(measure(zero_inputs, sizeof(zero_inputs)) ==
+        BIP377_ERR_ZERO_MAX_INPUTS);
+
+  /* MAX_INPUTS 1, START 2, END 1, then START 1, END 1 */
+  uint8_t range[] = {HEADER(0x06), 0x00, 0x00, 0x00, 0x00, 0x00,
+                     0x00,         0x01, 0x00, 0x00, 0x00, 0x00,
+                     0x02,         0x01, 0x00, 0x00, 0x00, 0x01};
+  CHECK(measure(range, sizeof(range)) == BIP377_ERR_REVERSED_EXPRESSION_RANGE);
+  range[BIP377_HEADER_LEN + 11] = 0x01;
+  CHECK(decode(range, sizeof(range), &mem, &r) == BIP377_OK);
+  if (mem) {
+    const bip377_prepare_nonces *req = &r->body.prepare_nonces;
+    CHECK(!req->has_session_id && !req->has_session_ref);
+    CHECK(req->descriptor == NULL && req->derivation_path.len == 0);
+    CHECK(req->max_inputs == 1 && req->start == 1);
+    CHECK(req->has_end && req->end == 1);
   }
   free(mem);
 
@@ -316,11 +347,11 @@ static void test_encode_refusals(void) {
   CHECK(encode_status(&r) == BIP377_OK);
 
   info_init(&r);
-  r.body.info.capabilities = 1u << 8;
+  r.body.info.capabilities = 1u << 9;
   CHECK(encode_status(&r) == BIP377_ERR_RESERVED_CAPABILITY_BITS);
   r.body.info.capabilities = 1u << 31;
   CHECK(encode_status(&r) == BIP377_ERR_RESERVED_CAPABILITY_BITS);
-  r.body.info.capabilities = 0xff;
+  r.body.info.capabilities = 0x1ff;
   CHECK(encode_status(&r) == BIP377_OK);
 
   info_init(&r);
@@ -340,7 +371,7 @@ static void test_encode_refusals(void) {
   r.body.keys.vendor = "v";
   r.body.keys.model = "m";
   CHECK(encode_status(&r) == BIP377_OK);
-  r.body.keys.capabilities = 1u << 8;
+  r.body.keys.capabilities = 1u << 9;
   CHECK(encode_status(&r) == BIP377_ERR_RESERVED_CAPABILITY_BITS);
   r.body.keys.capabilities = 0;
   r.body.keys.keys.len = 1;
@@ -359,13 +390,21 @@ static void test_encode_refusals(void) {
   r.body.unregistered.descriptor_alias = "123456789012345678901234567890123";
   CHECK(encode_status(&r) == BIP377_ERR_STRING_TOO_LONG);
 
+  response_init(&r, BIP377_MESSAGE_NONCE_PREPARATION);
+  CHECK(encode_status(&r) == BIP377_OK);
+  r.body.nonces_prepared.has_session = 2;
+  CHECK(encode_status(&r) == BIP377_ERR_INVALID_BOOL);
+  r.body.nonces_prepared.has_session = 1;
+  r.body.nonces_prepared.nonces.len = 1;
+  CHECK(encode_status(&r) == BIP377_ERR_NULL_POINTER);
+
   /* Message types */
-  response_init(&r, 0x06);
+  response_init(&r, 0x08);
   r.is_error = true;
   r.body.error.error = BIP377_RESPONSE_ERROR_UNSUPPORTED_OPERATION;
   r.body.error.message = "x";
   CHECK(encode_status(&r) == BIP377_ERR_UNKNOWN_MESSAGE_TYPE);
-  r.message_type = 0x08;
+  r.message_type = 0x3f;
   CHECK(encode_status(&r) == BIP377_ERR_UNKNOWN_MESSAGE_TYPE);
   r.message_type = BIP377_MESSAGE_SIGNING;
   CHECK(encode_status(&r) == BIP377_OK);

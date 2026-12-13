@@ -35,6 +35,8 @@ extern "C" {
 #define BIP377_SECRET_KEY_LEN 32
 #define BIP377_MUSIG_PUB_NONCE_LEN 66
 #define BIP377_MUSIG_PARTIAL_SIG_LEN 32
+#define BIP377_SESSION_ID_LEN 4
+#define BIP377_SESSION_REF_LEN 4
 #define BIP377_TAP_LEAF_HASH_LEN 32
 #define BIP377_DLEQ_PROOF_LEN 64
 #define BIP377_SCHNORR_SIGNATURE_LEN 64 /* 65 with a sighash type byte */
@@ -52,7 +54,7 @@ enum bip377_message_type {
   BIP377_MESSAGE_REGISTER_DESCRIPTOR = 0x03,
   BIP377_MESSAGE_ADDRESS_VERIFICATION = 0x04,
   BIP377_MESSAGE_SIGNING = 0x05,
-  /* 0x06 is reserved */
+  BIP377_MESSAGE_NONCE_PREPARATION = 0x06,
   BIP377_MESSAGE_UNREGISTER_DESCRIPTOR = 0x07
 };
 
@@ -64,7 +66,8 @@ enum bip377_capability {
   BIP377_CAPABILITY_SILENT_PAYMENT_SENDS = 1u << 4,
   BIP377_CAPABILITY_SILENT_PAYMENT_ACCOUNTS = 1u << 5,
   BIP377_CAPABILITY_UNREGISTER_DESCRIPTOR = 1u << 6,
-  BIP377_CAPABILITY_MUSIG2 = 1u << 7
+  BIP377_CAPABILITY_MUSIG2 = 1u << 7,
+  BIP377_CAPABILITY_NONCE_CACHE = 1u << 8
 };
 
 /* Open: any other value is a newer state, which a reader counts as not
@@ -191,6 +194,9 @@ enum bip377_status {
   BIP377_ERR_MAX_ALIAS_TOO_LARGE = 504,
   BIP377_ERR_FINGERPRINT_WHEN_NOT_READY = 505,
   BIP377_ERR_TAPROOT_SIGNATURE_LENGTH = 506,
+  BIP377_ERR_ZERO_MAX_INPUTS = 507,
+  BIP377_ERR_REVERSED_EXPRESSION_RANGE = 508,
+  BIP377_ERR_SESSION_REF_WITHOUT_ID = 509,
   BIP377_ERR_UNREADABLE_REQUEST_ID = 510,
   BIP377_ERR_NUMBERED_STABLE_RELEASE = 511,
   BIP377_ERR_ECDSA_SIGNATURE_LENGTH = 512
@@ -284,6 +290,20 @@ typedef struct {
   const char *descriptor_alias;
 } bip377_unregister_descriptor;
 
+/* Key expression indexes start..end, start <= end; start alone without end */
+typedef struct {
+  uint8_t has_session_id; /* 0 or 1, the signer draws one when 0 */
+  uint8_t session_id[BIP377_SESSION_ID_LEN];
+  uint8_t has_session_ref; /* 0 or 1, only with a session_id */
+  uint8_t session_ref[BIP377_SESSION_REF_LEN];
+  const bip377_descriptor *descriptor; /* NULL when absent */
+  uint32_t max_inputs;                 /* at least 1 */
+  bip377_path derivation_path;         /* from the master key */
+  uint32_t start;
+  uint8_t has_end; /* 0 or 1 */
+  uint32_t end;
+} bip377_prepare_nonces;
+
 typedef struct {
   const char *descriptor_alias;
   bip377_path derivation_path;              /* under the descriptor */
@@ -305,6 +325,7 @@ typedef union {
   bip377_register_descriptor register_descriptor;
   bip377_verify_address verify_address;
   bip377_sign sign;
+  bip377_prepare_nonces prepare_nonces;
   bip377_unregister_descriptor unregister_descriptor;
 } bip377_request_body;
 
@@ -444,6 +465,25 @@ typedef struct {
 } bip377_signed;
 
 typedef struct {
+  uint8_t bytes[BIP377_MUSIG_PUB_NONCE_LEN];
+} bip377_pub_nonce;
+
+typedef struct {
+  const bip377_pub_nonce *ptr;
+  size_t len;
+} bip377_pub_nonce_list;
+
+/* nonces: (end - start + 1, or 1 without end) * max_inputs entries, for the
+ * request's values; key expression index j and input i at
+ * (j - start) * max_inputs + i. */
+typedef struct {
+  uint8_t has_session; /* 0 or 1, 1 only for a new session */
+  uint8_t session_id[BIP377_SESSION_ID_LEN];
+  uint8_t session_ref[BIP377_SESSION_REF_LEN];
+  bip377_pub_nonce_list nonces;
+} bip377_nonces_prepared;
+
+typedef struct {
   uint8_t error; /* BIP377_RESPONSE_ERROR_* */
   const char *message;
 } bip377_error_body;
@@ -453,6 +493,7 @@ typedef union {
   bip377_registration registration;
   bip377_address_uri address_uri;
   bip377_signed signed_body;
+  bip377_nonces_prepared nonces_prepared;
   bip377_unregistered unregistered;
   bip377_info info;
   bip377_error_body error;

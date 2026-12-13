@@ -29,6 +29,7 @@ static const char *const VECTOR_FILES[] = {
     "unregister_descriptor",
     "address_verification",
     "signing",
+    "nonce_cache",
     "errors",
     "versioning",
     "invalid",

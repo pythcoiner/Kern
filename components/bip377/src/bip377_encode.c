@@ -9,7 +9,8 @@
    BIP377_CAPABILITY_MINISCRIPT_TAPROOT |                                      \
    BIP377_CAPABILITY_SILENT_PAYMENT_SENDS |                                    \
    BIP377_CAPABILITY_SILENT_PAYMENT_ACCOUNTS |                                 \
-   BIP377_CAPABILITY_UNREGISTER_DESCRIPTOR | BIP377_CAPABILITY_MUSIG2)
+   BIP377_CAPABILITY_UNREGISTER_DESCRIPTOR | BIP377_CAPABILITY_MUSIG2 |        \
+   BIP377_CAPABILITY_NONCE_CACHE)
 
 #define NETWORKS_DEFINED                                                       \
   (BIP377_NETWORK_MAINNET | BIP377_NETWORK_TESTNET | BIP377_NETWORK_SIGNET |   \
@@ -371,6 +372,24 @@ static void write_signed(writer_t *w, const bip377_signed *s) {
   }
 }
 
+static void write_nonces_prepared(writer_t *w,
+                                  const bip377_nonces_prepared *n) {
+  if (!n->nonces.ptr && n->nonces.len) {
+    fail(w, BIP377_ERR_NULL_POINTER);
+    return;
+  }
+  /* SESSION_ID and SESSION_REF: both present or both absent */
+  write_flag(w, n->has_session);
+  if (n->has_session)
+    write_raw(w, n->session_id, sizeof(n->session_id));
+  write_flag(w, n->has_session);
+  if (n->has_session)
+    write_raw(w, n->session_ref, sizeof(n->session_ref));
+  write_compact(w, n->nonces.len);
+  for (size_t i = 0; i < n->nonces.len; i++)
+    write_raw(w, n->nonces.ptr[i].bytes, BIP377_MUSIG_PUB_NONCE_LEN);
+}
+
 static void write_error(writer_t *w, const bip377_response *r) {
   static const uint8_t unreadable_id[BIP377_REQUEST_ID_LEN] = {0};
   const bip377_error_body *e = &r->body.error;
@@ -428,6 +447,9 @@ static void write_response(writer_t *w, const bip377_response *r) {
     break;
   case BIP377_MESSAGE_SIGNING:
     write_signed(w, &r->body.signed_body);
+    break;
+  case BIP377_MESSAGE_NONCE_PREPARATION:
+    write_nonces_prepared(w, &r->body.nonces_prepared);
     break;
   default: /* BIP377_MESSAGE_UNREGISTER_DESCRIPTOR */
     write_alias(w, r->body.unregistered.descriptor_alias);
