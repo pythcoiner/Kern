@@ -175,6 +175,7 @@ set(APP_CORE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/descriptor_validator.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/descriptor_keys.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/shrincs_descriptor.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/shrincs_issue.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/miniscript_policy.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/multisig_setup.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/key.c

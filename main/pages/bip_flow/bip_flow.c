@@ -8,12 +8,14 @@
 #include "../../core/psbt.h"
 #include "../../core/registry.h"
 #include "../../core/settings.h"
+#include "../../core/shrincs_issue.h"
 #include "../../core/silent_payments.h"
 #include "../../core/sp_psbt.h"
 #include "../../core/storage.h"
 #include "../../core/wallet.h"
 #include "../../qr/parser.h"
 #include "../../ui/dialog.h"
+#include "../../ui/oneshot.h"
 #include "../../ui/qr_widget.h"
 #include "../../ui/theme.h"
 #include "../../ui/theme_widgets.h"
@@ -82,6 +84,18 @@ static lv_obj_t *verify_address_detail = NULL;
 static lv_obj_t *verify_address_approve_btn = NULL;
 static bool signing_response_return_pending = false;
 
+// The SHRINCS Key Issuance answer, one key generated per oneshot so the
+// progress dialog shows between them
+typedef struct {
+  bip377_shrincs_key *keys;
+  uint32_t count;
+  uint32_t done;
+  lv_obj_t *progress;
+  ui_oneshot_t next;
+} shrincs_issuance_t;
+
+static shrincs_issuance_t issuance;
+
 static void destroy_verify_address_detail(void) {
   if (verify_address_detail) {
     lv_obj_del(verify_address_detail);
@@ -103,7 +117,16 @@ bool bip_flow_can_handle(const uint8_t *data, size_t len) {
   return bip377_is_message(data, len);
 }
 
+static void end_shrincs_issuance(void) {
+  ui_oneshot_cancel(&issuance.next);
+  if (issuance.progress)
+    lv_obj_del(issuance.progress);
+  free(issuance.keys);
+  issuance = (shrincs_issuance_t){0};
+}
+
 static void cleanup_request(void) {
+  end_shrincs_issuance();
   registry_clear_preferred();
   registry_sp_clear_named_scan_keys();
   free(ctx.request_mem);
@@ -1797,6 +1820,131 @@ static void handle_unregister(void) {
   }
 }
 
+static void show_shrincs_issue_progress(void) {
+  char msg[48];
+  snprintf(msg, sizeof(msg), "Generating key %" PRIu32 " of %" PRIu32 "...",
+           issuance.done + 1, issuance.count);
+  if (issuance.progress)
+    lv_obj_del(issuance.progress);
+  issuance.progress =
+      dialog_show_progress("SHRINCS keys", msg, DIALOG_STYLE_OVERLAY);
+}
+
+static void shrincs_issue_step_cb(lv_timer_t *timer) {
+  (void)timer;
+  const bip377_issue_shrincs_keys *req = &ctx.request->body.issue_shrincs_keys;
+  if (!shrincs_issue_key(req->derivation_path.ptr, req->derivation_path.len,
+                         req->leg, req->start + issuance.done,
+                         issuance.keys[issuance.done].bytes)) {
+    end_shrincs_issuance();
+    show_error_response(BIP377_RESPONSE_ERROR_INTERNAL,
+                        "SHRINCS key generation failed");
+    return;
+  }
+  if (++issuance.done < issuance.count) {
+    show_shrincs_issue_progress();
+    ui_oneshot_start(&issuance.next, shrincs_issue_step_cb, 50);
+    return;
+  }
+  bip377_response response;
+  fill_response_header(&response);
+  response.body.shrincs_keys_issued.keys.ptr = issuance.keys;
+  response.body.shrincs_keys_issued.keys.len = issuance.count;
+  lv_obj_del(issuance.progress);
+  issuance.progress = NULL;
+  show_response(&response);
+  end_shrincs_issuance();
+}
+
+static void shrincs_issue_confirm_cb(bool confirmed, void *user_data) {
+  (void)user_data;
+  if (!confirmed) {
+    show_error_response(BIP377_RESPONSE_ERROR_USER_DECLINED, "Declined");
+    return;
+  }
+  const bip377_issue_shrincs_keys *req = &ctx.request->body.issue_shrincs_keys;
+  end_shrincs_issuance();
+  issuance.count = shrincs_issue_count(req->start, req->has_end, req->end);
+  issuance.keys = calloc(issuance.count, sizeof(*issuance.keys));
+  if (!issuance.keys) {
+    show_error_response(BIP377_RESPONSE_ERROR_INTERNAL, "Out of memory");
+    return;
+  }
+  show_shrincs_issue_progress();
+  ui_oneshot_start(&issuance.next, shrincs_issue_step_cb, 50);
+}
+
+#define NOT_SHRINCS_KEY_MESSAGE "Not a SHRINCS key of the descriptor"
+
+/* The alias of the descriptor that holds the request's key origin and leg: the
+ * request's DESCRIPTOR, else a registered one. NULL once refused. */
+static const char *
+shrincs_issue_descriptor(const bip377_issue_shrincs_keys *req) {
+  const bip377_path *path = &req->derivation_path;
+  if (!req->descriptor) {
+    for (size_t i = 0; i < registry_count(); i++) {
+      const registry_entry_t *entry = registry_get(i);
+      if (shrincs_issue_names_leg(entry->desc, path->ptr, path->len, req->leg))
+        return entry->id;
+    }
+    show_error_response(BIP377_RESPONSE_ERROR_MALFORMED_REQUEST,
+                        "No registered descriptor holds this SHRINCS key");
+    return NULL;
+  }
+  const bip377_descriptor_body *body = req->descriptor->body;
+  if (body && body->tag == BIP377_DESCRIPTOR_SP_KEYS) {
+    show_descriptor_error(BIP377_RESPONSE_ERROR_UNSUPPORTED_DESCRIPTOR_FORM);
+    return NULL;
+  }
+  // Our silent payment account holds no SHRINCS key
+  if (registry_sp_alias_exists(req->descriptor->alias)) {
+    show_error_response(BIP377_RESPONSE_ERROR_MALFORMED_REQUEST,
+                        NOT_SHRINCS_KEY_MESSAGE);
+    return NULL;
+  }
+  const registry_entry_t *entry = NULL;
+  uint8_t error = resolve_descriptor(req->descriptor->alias, body, &entry);
+  if (error) {
+    show_descriptor_error(error);
+    return NULL;
+  }
+  if (!shrincs_issue_names_leg(entry->desc, path->ptr, path->len, req->leg)) {
+    show_error_response(BIP377_RESPONSE_ERROR_MALFORMED_REQUEST,
+                        NOT_SHRINCS_KEY_MESSAGE);
+    return NULL;
+  }
+  return entry->id;
+}
+
+static void handle_issue_shrincs_keys(void) {
+  const bip377_issue_shrincs_keys *req = &ctx.request->body.issue_shrincs_keys;
+  const bip377_path *path = &req->derivation_path;
+  char path_text[96];
+  if (!shrincs_issue_path_ok(path->ptr, path->len, wallet_is_testnet()) ||
+      !bip32_path_format(path->ptr, path->len, path_text, sizeof(path_text))) {
+    show_error_response(BIP377_RESPONSE_ERROR_UNSUPPORTED_OPERATION,
+                        "SHRINCS key path not supported");
+    return;
+  }
+  const char *alias = shrincs_issue_descriptor(req);
+  if (!alias)
+    return;
+  uint32_t count = shrincs_issue_count(req->start, req->has_end, req->end);
+  if (count == 0) {
+    show_error_response(BIP377_RESPONSE_ERROR_MALFORMED_REQUEST,
+                        "Hardened child index");
+    return;
+  }
+  char msg[256];
+  snprintf(msg, sizeof(msg),
+           "Export %" PRIu32 " SHRINCS public key(s)?\n\nDescriptor: %s\n"
+           "Path: %s\nLeg: %" PRIu32 "\nIndexes: %" PRIu32 "-%" PRIu32,
+           count, alias, path_text, req->leg, req->start,
+           req->start + count - 1);
+  dialog_show_confirm(msg, shrincs_issue_confirm_cb, NULL,
+                      DIALOG_STYLE_OVERLAY);
+}
+
 static void dispatch_request(void) {
   switch (ctx.request->message_type) {
   case BIP377_MESSAGE_GET_INFO:
@@ -1819,6 +1967,13 @@ static void dispatch_request(void) {
     break;
   case BIP377_MESSAGE_UNREGISTER_DESCRIPTOR:
     handle_unregister();
+    break;
+  case BIP377_MESSAGE_SHRINCS_KEY_ISSUANCE:
+    if ((KERN_CAPABILITIES & SHRINCS_CAPABILITIES) == SHRINCS_CAPABILITIES)
+      handle_issue_shrincs_keys();
+    else
+      show_error_response(BIP377_RESPONSE_ERROR_UNSUPPORTED_OPERATION,
+                          UNADVERTISED_MESSAGE);
     break;
   default:
     show_error_response(BIP377_RESPONSE_ERROR_UNSUPPORTED_OPERATION,

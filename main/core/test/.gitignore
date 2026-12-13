@@ -56,4 +56,5 @@ test_nonce_cache
 test_shrincs_state
 test_shrincs_migrate
 test_shrincs_descriptor
+test_shrincs_issue
 kern_bip_nonces_cache/
