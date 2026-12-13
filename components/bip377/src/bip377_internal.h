@@ -24,4 +24,8 @@ bool bip377_type_is_request(uint8_t type);
 /* BIP377_OK for well-formed UTF-8 holding no NUL byte. */
 int bip377_string_check(const uint8_t *s, size_t len);
 
+/* The length OP_CHECKSHRINCS reads for a SHRINCS signature whose first byte is
+ * `first`, without a hash type byte. */
+size_t bip377_shrincs_signature_len(uint8_t first);
+
 #endif /* BIP377_INTERNAL_H */

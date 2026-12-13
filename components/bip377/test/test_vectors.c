@@ -35,6 +35,11 @@ static const uint8_t SP_FINGERPRINT[] = {0x73, 0xc5, 0xda, 0x0a};
 static const uint32_t SP_SPEND_PATH[] = {H | 352, H | 1, H, H, 0};
 static const uint32_t SP_SCAN_PATH[] = {H | 352, H | 1, H, H | 1, 0};
 static const char WPKH[] = "wpkh([00000000/84h/1h/0h]xpub/0/*)";
+static const char MR[] =
+    "mr({pk([00000000/87h/0h/0h]xpub/<0;1>/*),and_v(v:shrincs([00000000/87h/"
+    "0h/0h/2]<0;1>/*),pk([00000000/87h/0h/0h]xpub/<2;3>/*))})";
+/* The origin of the SHRINCS key expression of MR */
+static const uint32_t SHRINCS_PATH[] = {H | 87, H, H, 2};
 
 /* BIP-32 test vector 1: m, then m/0' */
 static const char XPUB_HEX[] =
@@ -120,9 +125,21 @@ static bool sp_keys_are(const bip377_descriptor_body *body, bool own_scan) {
          memcmp(keys->scan.key, scan_key, sizeof(scan_key)) == 0;
 }
 
-static bool wpkh_is(const bip377_descriptor_body *body) {
+static bool bip380_is(const bip377_descriptor_body *body, const char *want) {
   return body && body->tag == BIP377_DESCRIPTOR_BIP380 &&
-         str_is(body->value.bip380, WPKH);
+         str_is(body->value.bip380, want);
+}
+
+static bool wpkh_is(const bip377_descriptor_body *body) {
+  return bip380_is(body, WPKH);
+}
+
+static bool bytes_all(const uint8_t *bytes, uint8_t value, size_t len) {
+  for (size_t i = 0; i < len; i++) {
+    if (bytes[i] != value)
+      return false;
+  }
+  return true;
 }
 
 /* --- request vectors --- */
@@ -231,6 +248,7 @@ static void request_unregister(const vector_t *v) {
   free(mem);
 }
 
+/* address_verification_request, at any VERSION */
 static void request_verify_address(const vector_t *v) {
   static const uint32_t deriv[] = {7};
   const bip377_request *r;
@@ -244,6 +262,33 @@ static void request_verify_address(const vector_t *v) {
   CHECK(str_is(req->address, "bc1qxyz"));
   CHECK(wpkh_is(req->descriptor));
   CHECK(bytes_are(req->proof, POR, sizeof(POR)));
+  CHECK(req->shrincs_keys.ptr == NULL && req->shrincs_keys.len == 0);
+  free(mem);
+}
+
+/* address_verification_shrincs_request, at any VERSION from 2 */
+static void request_verify_shrincs(const vector_t *v) {
+  static const uint32_t deriv[] = {0, 5};
+  static const uint32_t key_path[] = {H | 87, H, H, 2, 0, 5};
+  static const uint8_t fingerprint[BIP377_FINGERPRINT_LEN] = {0};
+  const bip377_request *r;
+  void *mem = decode(v, &r);
+  if (!mem)
+    return;
+  const bip377_verify_address *req = &r->body.verify_address;
+  CHECK(r->message_type == BIP377_MESSAGE_ADDRESS_VERIFICATION);
+  CHECK(str_is(req->descriptor_alias, "main"));
+  CHECK(path_is(req->derivation_path, deriv, 2));
+  CHECK(str_is(req->address, "bc1zxyz"));
+  CHECK(bip380_is(req->descriptor, MR));
+  CHECK(req->proof.ptr == NULL);
+  CHECK(req->shrincs_keys.len == 1);
+  if (req->shrincs_keys.len == 1) {
+    const bip377_shrincs_key_entry *entry = &req->shrincs_keys.ptr[0];
+    CHECK(memcmp(entry->fingerprint, fingerprint, sizeof(fingerprint)) == 0);
+    CHECK(path_is(entry->derivation_path, key_path, 6));
+    CHECK(bytes_all(entry->key, 0x15, BIP377_SHRINCS_KEY_LEN));
+  }
   free(mem);
 }
 
@@ -411,13 +456,50 @@ static void request_prepare_nonces_without_session_id(const vector_t *v) {
   free(mem);
 }
 
-static void request_version_two(const vector_t *v) {
+/* Child indexes `start` to `end`, without END when `end` is negative */
+static void issue_shrincs_keys(const vector_t *v, bool with_descriptor,
+                               uint32_t leg, uint32_t start, int64_t end) {
+  const bip377_request *r;
+  void *mem = decode(v, &r);
+  if (!mem)
+    return;
+  const bip377_issue_shrincs_keys *req = &r->body.issue_shrincs_keys;
+  CHECK(r->message_type == BIP377_MESSAGE_SHRINCS_KEY_ISSUANCE);
+  const bip377_descriptor *d = req->descriptor;
+  CHECK((d != NULL) == with_descriptor);
+  if (d) {
+    CHECK(str_is(d->alias, "main"));
+    CHECK(bip380_is(d->body, MR));
+    CHECK(d->proof.ptr == NULL);
+  }
+  CHECK(path_is(req->derivation_path, SHRINCS_PATH, 4));
+  CHECK(req->leg == leg && req->start == start);
+  if (end < 0)
+    CHECK(!req->has_end);
+  else
+    CHECK(req->has_end && req->end == end);
+  free(mem);
+}
+
+static void request_issue_shrincs_keys(const vector_t *v) {
+  issue_shrincs_keys(v, false, 0, 0, 1);
+}
+
+static void request_issue_shrincs_keys_descriptor(const vector_t *v) {
+  issue_shrincs_keys(v, true, 1, 0, 1);
+}
+
+static void request_issue_shrincs_keys_without_end(const vector_t *v) {
+  issue_shrincs_keys(v, false, 0, 5, -1);
+}
+
+static void request_version_three(const vector_t *v) {
   static const uint32_t path[] = {H | 48, H, H, H | 2};
   const bip377_request *r;
   void *mem = decode(v, &r);
   if (!mem)
     return;
-  CHECK(r->version == 2);
+  CHECK(r->version == 3);
   CHECK(r->body.get_keys.keys.len == 1);
   CHECK(path_is(r->body.get_keys.keys.ptr[0], path, 4));
   free(mem);
@@ -565,7 +647,8 @@ static void expect_signatures(const vector_t *v, const bip377_signature *list,
   expect_encoding(v, &r);
 }
 
-static uint8_t fill[8][80];
+/* The longest run is a SHRINCS signature of depth 1 with its hash type byte */
+static uint8_t fill[8][549];
 
 /* A run of `len` bytes of `value`, in slot `slot` */
 static bip377_bytes run(int slot, uint8_t value, size_t len) {
@@ -720,15 +803,75 @@ static void response_sp_per_input(const vector_t *v) {
   expect_signatures(v, list, 6);
 }
 
+/* A SHRINCS signature of depth 1: 0xfe then 547 bytes of `value`, and the
+ * hash type byte unless it is SIGHASH_DEFAULT (0x00) */
+static bip377_bytes shrincs_signature(int slot, uint8_t value,
+                                      uint8_t hash_type) {
+  bip377_bytes bytes = run(slot, value, 548);
+  fill[slot][0] = 0xfe;
+  if (hash_type != 0x00) {
+    fill[slot][548] = hash_type;
+    bytes.len = 549;
+  }
+  return bytes;
+}
+
+static bip377_signature shrincs_entry(uint32_t input, uint8_t leaf_hash,
+                                      bip377_bytes signature) {
+  bip377_signature s;
+  memset(&s, 0, sizeof(s));
+  s.input_index = input;
+  s.kind = BIP377_SIGNATURE_SHRINCS;
+  memset(s.value.shrincs.key, 0x15, BIP377_SHRINCS_KEY_LEN);
+  memset(s.value.shrincs.tap_leaf_hash, leaf_hash, BIP377_TAP_LEAF_HASH_LEN);
+  s.value.shrincs.signature = signature;
+  return s;
+}
+
+static void response_shrincs(const vector_t *v) {
+  bip377_signature list[3];
+  memset(list, 0, sizeof(list));
+  list[0].kind = BIP377_SIGNATURE_TAP_SCRIPT;
+  memset(list[0].value.tap_script.xonly_public_key, 0x02, 32);
+  memset(list[0].value.tap_script.tap_leaf_hash, 0x03, 32);
+  list[0].value.tap_script.signature = run(0, 0x01, 64);
+  list[1] = shrincs_entry(0, 0x03, shrincs_signature(1, 0x04, 0x00));
+  list[2] = shrincs_entry(1, 0x06, shrincs_signature(2, 0x05, 0x01));
+  expect_signatures(v, list, 3);
+}
+
 static void response_unknown_sig_kind(const vector_t *v) {
   static const uint8_t fields[] = {0xde, 0xad, 0xbe, 0xef};
   bip377_signature list[2];
   memset(list, 0, sizeof(list));
-  list[0].kind = 0x08;
+  list[0].kind = 0x09;
   list[0].value.opaque.ptr = fields;
   list[0].value.opaque.len = sizeof(fields);
   list[1] = tap_key_entry(0, 0, 0x01);
   expect_signatures(v, list, 2);
+}
+
+/* Keys of 48 bytes of each of `values` */
+static void shrincs_keys_issued(const vector_t *v, const uint8_t *values,
+                                size_t len) {
+  bip377_shrincs_key keys[2];
+  for (size_t i = 0; i < len; i++)
+    memset(keys[i].bytes, values[i], sizeof(keys[i].bytes));
+  bip377_response r;
+  response_init(&r, BIP377_MESSAGE_SHRINCS_KEY_ISSUANCE);
+  r.body.shrincs_keys_issued.keys.ptr = keys;
+  r.body.shrincs_keys_issued.keys.len = len;
+  expect_encoding(v, &r);
+}
+
+static void response_shrincs_keys(const vector_t *v) {
+  static const uint8_t values[] = {0x22, 0x55};
+  shrincs_keys_issued(v, values, 2);
+}
+
+static void response_shrincs_key(const vector_t *v) {
+  static const uint8_t values[] = {0x66};
+  shrincs_keys_issued(v, values, 1);
 }
 
 static void error_response(const vector_t *v, uint8_t type, uint8_t error,
@@ -826,6 +969,7 @@ static const case_t CASES[] = {
           request_verify_sp_with_por),
     VALID("address_verification_sp_foreign_scan_request",
           request_verify_sp_foreign_scan),
+    VALID("address_verification_shrincs_request", request_verify_shrincs),
     VALID("address_verification_response_uri", response_address_uri),
     VALID("signing_request", request_sign),
     VALID("signing_request_accept_trimmed", request_sign_accept_trimmed),
@@ -835,6 +979,7 @@ static const case_t CASES[] = {
     VALID("signing_response_musig_partial_sigs", response_musig_partial_sigs),
     VALID("signing_response_silent_payment_global", response_sp_global),
     VALID("signing_response_silent_payment_per_input", response_sp_per_input),
+    VALID("signing_response_shrincs", response_shrincs),
     VALID("signing_response_unknown_sig_kind", response_unknown_sig_kind),
     VALID("nonce_preparation_request", request_prepare_nonces),
     VALID("nonce_preparation_request_with_session_ref",
@@ -849,6 +994,13 @@ static const case_t CASES[] = {
           response_nonces_new_session),
     VALID("nonce_preparation_response_existing_session",
           response_nonces_existing_session),
+    VALID("shrincs_key_issuance_request", request_issue_shrincs_keys),
+    VALID("shrincs_key_issuance_request_with_descriptor",
+          request_issue_shrincs_keys_descriptor),
+    VALID("shrincs_key_issuance_request_without_end",
+          request_issue_shrincs_keys_without_end),
+    VALID("shrincs_key_issuance_response", response_shrincs_keys),
+    VALID("shrincs_key_issuance_response_one_key", response_shrincs_key),
     VALID("error_response_user_declined", response_error_user_declined),
     VALID("error_response_vendor", response_error_vendor),
     VALID("error_response_musig_session", response_error_musig_session),
@@ -860,8 +1012,15 @@ static const case_t CASES[] = {
     VALID("error_response_reserved_code", response_error_reserved_code),
     VALID("error_response_unreadable_request",
           response_error_unreadable_request),
-    VALID("versioning_get_keys_request_version_two", request_version_two),
-    RESPONSE_DECODING("versioning_address_uri_response_version_two"),
+    VALID("versioning_get_keys_request_version_three", request_version_three),
+    RESPONSE_DECODING("versioning_address_uri_response_version_three"),
+    VALID("versioning_address_verification_request_version_one_trailing",
+          request_verify_address),
+    VALID("versioning_address_verification_request_version_two_without_"
+          "shrincs_keys",
+          request_verify_address),
+    VALID("versioning_address_verification_shrincs_request_version_three",
+          request_verify_shrincs),
 
     MALFORMED("invalid_magic", BIP377_ERR_INVALID_MAGIC, true),
     MALFORMED("invalid_unreadable_type_in_request",
@@ -876,6 +1035,20 @@ static const case_t CASES[] = {
     RESPONSE_DECODING("invalid_sign_kind_reserved"),
     RESPONSE_DECODING("invalid_sign_kind_unknown"),
     RESPONSE_DECODING("invalid_bool"),
+    MALFORMED("invalid_presence", BIP377_ERR_INVALID_PRESENCE, false),
+    MALFORMED("invalid_nonce_max_inputs_zero", BIP377_ERR_ZERO_MAX_INPUTS,
+              false),
+    MALFORMED("invalid_nonce_start_after_end",
+              BIP377_ERR_REVERSED_EXPRESSION_RANGE, false),
+    MALFORMED("invalid_nonce_session_ref_without_id",
+              BIP377_ERR_SESSION_REF_WITHOUT_ID, false),
+    RESPONSE_DECODING("invalid_nonce_response_id_only"),
+    RESPONSE_DECODING("invalid_nonce_response_ref_only"),
+    MALFORMED("invalid_shrincs_start_after_end",
+              BIP377_ERR_REVERSED_CHILD_RANGE, false),
+    MALFORMED("invalid_shrincs_keys_missing", BIP377_ERR_TRUNCATED, false),
+    MALFORMED("invalid_shrincs_keys_presence", BIP377_ERR_INVALID_PRESENCE,
+              false),
     MALFORMED("invalid_accept_trimmed", BIP377_ERR_INVALID_BOOL, false),
     MALFORMED("invalid_form_reserved", BIP377_ERR_UNKNOWN_DESCRIPTOR_FORM,
               false),
@@ -895,6 +1068,9 @@ static const case_t CASES[] = {
     RESPONSE_DECODING("invalid_string_nul"),
     RESPONSE_DECODING("invalid_tapkey_signature_short"),
     RESPONSE_DECODING("invalid_taptree_signature_long"),
+    RESPONSE_DECODING("invalid_shrincs_signature_hash_type_default"),
+    RESPONSE_DECODING("invalid_shrincs_signature_short"),
+    RESPONSE_DECODING("invalid_shrincs_keys_empty"),
     RESPONSE_DECODING("invalid_entry_length_unfilled"),
     RESPONSE_DECODING("invalid_entry_length_overflow"),
     RESPONSE_DECODING("invalid_sp_share_without_proof"),

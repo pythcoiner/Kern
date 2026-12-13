@@ -5,6 +5,8 @@
  * inputs and blocks are sized exactly, so an overread or overrun is caught. */
 
 #include "bip377.h"
+#include "bip377_internal.h"
+#include "shrincs.h"
 #include "vectors.h"
 
 #define MAX_VECTORS 64
@@ -47,8 +49,8 @@ static void test_decode_rules(void) {
   void *mem;
   const bip377_request *r;
 
-  /* TYPE 0x08 is unknown to the decoder, unreadable as a header */
-  const uint8_t unknown_type[] = {HEADER(0x08)};
+  /* TYPE 0x09 is unknown to the decoder, unreadable as a header */
+  const uint8_t unknown_type[] = {HEADER(0x09)};
   bip377_header header;
   CHECK(measure(unknown_type, sizeof(unknown_type)) ==
         BIP377_ERR_UNKNOWN_MESSAGE_TYPE);
@@ -179,6 +181,48 @@ static void test_decode_rules(void) {
   }
   free(mem);
 
+  /* SHRINCS Key Issuance: no descriptor, the master key, LEG 0, START 2, END
+   * 1, then START 1, END 1 */
+  uint8_t children[] = {HEADER(0x08), 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                        0x00,         0x00, 0x02, 0x01, 0x00, 0x00, 0x00, 0x01};
+  CHECK(measure(children, sizeof(children)) == BIP377_ERR_REVERSED_CHILD_RANGE);
+  children[BIP377_HEADER_LEN + 9] = 0x01;
+  CHECK(decode(children, sizeof(children), &mem, &r) == BIP377_OK);
+  if (mem) {
+    const bip377_issue_shrincs_keys *req = &r->body.issue_shrincs_keys;
+    CHECK(req->descriptor == NULL && req->derivation_path.len == 0);
+    CHECK(req->leg == 0 && req->start == 1);
+    CHECK(req->has_end && req->end == 1);
+  }
+  free(mem);
+
+  /* Address Verification of VERSION 2: alias "a", empty DERIV, no address, no
+   * descriptor, no POR, then SHRINCS_KEYS absent, present but empty, and
+   * PRESENCE 0x02 */
+  uint8_t shrincs_keys[] = {'B',  'I',  'P',  '3',  '7',  '7',
+                            0x02, 0x04, 0x00, 0x01, 0x01, 'a',
+                            0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  CHECK(decode(shrincs_keys, sizeof(shrincs_keys) - 1, &mem, &r) == BIP377_OK);
+  if (mem)
+    CHECK(r->body.verify_address.shrincs_keys.ptr == NULL);
+  free(mem);
+  shrincs_keys[sizeof(shrincs_keys) - 2] = 0x01;
+  CHECK(decode(shrincs_keys, sizeof(shrincs_keys), &mem, &r) == BIP377_OK);
+  if (mem) {
+    CHECK(r->body.verify_address.shrincs_keys.ptr != NULL);
+    CHECK(r->body.verify_address.shrincs_keys.len == 0);
+  }
+  free(mem);
+  shrincs_keys[sizeof(shrincs_keys) - 2] = 0x02;
+  CHECK(measure(shrincs_keys, sizeof(shrincs_keys)) ==
+        BIP377_ERR_INVALID_PRESENCE);
+  /* Of VERSION 1, the same bytes are trailing */
+  shrincs_keys[BIP377_MAGIC_LEN] = 0x01;
+  CHECK(decode(shrincs_keys, sizeof(shrincs_keys), &mem, &r) == BIP377_OK);
+  if (mem)
+    CHECK(r->body.verify_address.shrincs_keys.ptr == NULL);
+  free(mem);
+
   /* An alias of exactly 32 bytes is the longest one */
   uint8_t alias32[BIP377_HEADER_LEN + 1 + 32] = {HEADER(0x07), 32};
   memset(alias32 + BIP377_HEADER_LEN + 1, 'x', 32);
@@ -291,7 +335,7 @@ static void test_encode_contract(void) {
         BIP377_ERR_BUFFER_TOO_SMALL);
   CHECK(bip377_response_encode(&r, out, needed, &written) == BIP377_OK);
   CHECK(written == needed && memcmp(out, BIP377_MAGIC, BIP377_MAGIC_LEN) == 0);
-  CHECK(out[BIP377_MAGIC_LEN] == BIP377_VERSION);
+  CHECK(out[BIP377_MAGIC_LEN] == BIP377_VERSION_1);
   CHECK(out[BIP377_MAGIC_LEN + 1] == 0x84);
   free(out);
 
@@ -347,11 +391,11 @@ static void test_encode_refusals(void) {
   CHECK(encode_status(&r) == BIP377_OK);
 
   info_init(&r);
-  r.body.info.capabilities = 1u << 9;
+  r.body.info.capabilities = 1u << 11;
   CHECK(encode_status(&r) == BIP377_ERR_RESERVED_CAPABILITY_BITS);
   r.body.info.capabilities = 1u << 31;
   CHECK(encode_status(&r) == BIP377_ERR_RESERVED_CAPABILITY_BITS);
-  r.body.info.capabilities = 0x1ff;
+  r.body.info.capabilities = 0x7ff;
   CHECK(encode_status(&r) == BIP377_OK);
 
   info_init(&r);
@@ -371,7 +415,7 @@ static void test_encode_refusals(void) {
   r.body.keys.vendor = "v";
   r.body.keys.model = "m";
   CHECK(encode_status(&r) == BIP377_OK);
-  r.body.keys.capabilities = 1u << 9;
+  r.body.keys.capabilities = 1u << 11;
   CHECK(encode_status(&r) == BIP377_ERR_RESERVED_CAPABILITY_BITS);
   r.body.keys.capabilities = 0;
   r.body.keys.keys.len = 1;
@@ -398,8 +442,23 @@ static void test_encode_refusals(void) {
   r.body.nonces_prepared.nonces.len = 1;
   CHECK(encode_status(&r) == BIP377_ERR_NULL_POINTER);
 
+  /* At least one key; no upper bound, as the encoder does not see the
+   * request */
+  bip377_shrincs_key keys[3];
+  memset(keys, 0x22, sizeof(keys));
+  response_init(&r, BIP377_MESSAGE_SHRINCS_KEY_ISSUANCE);
+  CHECK(encode_status(&r) == BIP377_ERR_EMPTY_SHRINCS_KEYS);
+  r.body.shrincs_keys_issued.keys.ptr = keys;
+  CHECK(encode_status(&r) == BIP377_ERR_EMPTY_SHRINCS_KEYS);
+  r.body.shrincs_keys_issued.keys.len = 1;
+  CHECK(encode_status(&r) == BIP377_OK);
+  r.body.shrincs_keys_issued.keys.len = 3;
+  CHECK(encode_status(&r) == BIP377_OK);
+  r.body.shrincs_keys_issued.keys.ptr = NULL;
+  CHECK(encode_status(&r) == BIP377_ERR_NULL_POINTER);
+
   /* Message types */
-  response_init(&r, 0x08);
+  response_init(&r, 0x09);
   r.is_error = true;
   r.body.error.error = BIP377_RESPONSE_ERROR_UNSUPPORTED_OPERATION;
   r.body.error.message = "x";
@@ -439,7 +498,7 @@ static void test_encode_refusals(void) {
   CHECK(encode_status(&r) == BIP377_ERR_NULL_POINTER);
 }
 
-static uint8_t signature_bytes[80];
+static uint8_t signature_bytes[SHRINCS_SIG_LEN_MAX + 2];
 
 static int signatures_status(const bip377_signature *list, size_t len) {
   bip377_response r;
@@ -508,7 +567,7 @@ static void test_signature_refusals(void) {
   CHECK(signatures_status(&s, 1) == BIP377_ERR_INVALID_BOOL);
 
   memset(&s, 0, sizeof(s));
-  s.kind = 0x08;
+  s.kind = 0x09;
   s.value.opaque.len = 4;
   CHECK(signatures_status(&s, 1) == BIP377_ERR_NULL_POINTER);
 
@@ -545,6 +604,51 @@ static void test_signature_refusals(void) {
   list[0] = sp_entry(SHARE, 0, 2, 0xaa);
   list[1] = sp_entry(PROOF, 0, 2, 0xaa);
   CHECK(signatures_status(list, 2) == BIP377_ERR_INVALID_BOOL);
+}
+
+static int shrincs_signature_status(size_t len) {
+  bip377_signature s;
+  memset(&s, 0, sizeof(s));
+  s.kind = BIP377_SIGNATURE_SHRINCS;
+  s.value.shrincs.signature.ptr = signature_bytes;
+  s.value.shrincs.signature.len = len;
+  return signatures_status(&s, 1);
+}
+
+/* For every first byte and every length: the length the shrincs component
+ * signs with is accepted, alone or with a hash type byte other than 0x00 */
+static void test_shrincs_signatures(void) {
+  current_name = "shrincs signatures";
+  static const struct {
+    uint8_t first;
+    size_t len;
+  } lengths[] = {{0xff, 5777}, {0xfe, 548},  {0xf7, 660}, {0xf6, 677},
+                 {0xc0, 1547}, {0xbf, 1563}, {0x00, 4619}};
+  for (size_t i = 0; i < sizeof(lengths) / sizeof(lengths[0]); i++)
+    CHECK(bip377_shrincs_signature_len(lengths[i].first) == lengths[i].len);
+
+  memset(signature_bytes, 0x01, sizeof(signature_bytes));
+  for (int first = 0; first <= 0xff; first++) {
+    size_t want = shrincs_sig_len((uint8_t)first);
+    CHECK(bip377_shrincs_signature_len((uint8_t)first) == want);
+    signature_bytes[0] = (uint8_t)first;
+    for (size_t len = 0; len < sizeof(signature_bytes); len++) {
+      int status = len == want || len == want + 1
+                       ? BIP377_OK
+                       : BIP377_ERR_SHRINCS_SIGNATURE_LENGTH;
+      CHECK(shrincs_signature_status(len) == status);
+    }
+    signature_bytes[want] = 0x00;
+    CHECK(shrincs_signature_status(want + 1) ==
+          BIP377_ERR_SHRINCS_SIGNATURE_LENGTH);
+    signature_bytes[want] = 0x01;
+  }
+
+  bip377_signature s;
+  memset(&s, 0, sizeof(s));
+  s.kind = BIP377_SIGNATURE_SHRINCS;
+  s.value.shrincs.signature.len = SHRINCS_STATELESS_SIG_LEN;
+  CHECK(signatures_status(&s, 1) == BIP377_ERR_NULL_POINTER);
 }
 
 /* --- mutations --- */
@@ -643,6 +747,7 @@ int main(int argc, char **argv) {
   test_encode_contract();
   test_encode_refusals();
   test_signature_refusals();
+  test_shrincs_signatures();
   test_mutations(dir);
   test_strerror();
 

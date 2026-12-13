@@ -33,6 +33,15 @@ src/%.o: src/%.c include/bip377.h src/bip377_internal.h
 test/%: test/%.c test/vectors.h include/bip377.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
 
+# test_api checks the SHRINCS signature length against the shrincs component
+SHRINCS = ../shrincs
+SHRINCS_SOURCES = $(wildcard $(SHRINCS)/src/*.c)
+
+test/test_api: test/test_api.c test/vectors.h include/bip377.h \
+		src/bip377_internal.h $(LIB) $(SHRINCS_SOURCES)
+	$(CC) $(CFLAGS) $(INCLUDES) -I$(SHRINCS)/include -o $@ $< \
+		$(SHRINCS_SOURCES) $(LIB) $(LDFLAGS)
+
 # The tests read the vectors relative to this directory
 run: $(TESTS) $(VECTORS)
 	./test/test_vectors

@@ -72,7 +72,7 @@ static void put_string(const char *s) {
 static void begin(uint8_t type) {
   message_len = 0;
   put(BIP377_MAGIC, BIP377_MAGIC_LEN);
-  put_u8(BIP377_VERSION);
+  put_u8(BIP377_VERSION_1);
   put_u8(type);
   put_u8(0x5a);
   put_u8(0xa5);

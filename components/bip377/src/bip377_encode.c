@@ -10,7 +10,19 @@
    BIP377_CAPABILITY_SILENT_PAYMENT_SENDS |                                    \
    BIP377_CAPABILITY_SILENT_PAYMENT_ACCOUNTS |                                 \
    BIP377_CAPABILITY_UNREGISTER_DESCRIPTOR | BIP377_CAPABILITY_MUSIG2 |        \
-   BIP377_CAPABILITY_NONCE_CACHE)
+   BIP377_CAPABILITY_NONCE_CACHE | BIP377_CAPABILITY_P2MR |                    \
+   BIP377_CAPABILITY_SHRINCS)
+
+/* A stateless SHRINCS signature. Any other first byte is a stateful one, of
+ * depth 255 minus that byte. */
+#define SHRINCS_STATELESS 0xff
+#define SHRINCS_STATELESS_SIGNATURE_LEN 5777
+/* The parts of a stateful SHRINCS signature: the first byte, a 16-byte
+ * randomizer, the leaf index on at most 8 bytes, a 514-byte WOTS+C signature
+ * and a 16-byte node per level of depth. */
+#define SHRINCS_NODE_LEN 16
+#define SHRINCS_LEAF_INDEX_MAX_BITS 64
+#define SHRINCS_WOTS_C_SIGNATURE_LEN 514
 
 #define NETWORKS_DEFINED                                                       \
   (BIP377_NETWORK_MAINNET | BIP377_NETWORK_TESTNET | BIP377_NETWORK_SIGNET |   \
@@ -203,6 +215,35 @@ static void write_taproot_signature(writer_t *w, bip377_bytes signature) {
   write_bytes(w, signature);
 }
 
+size_t bip377_shrincs_signature_len(uint8_t first) {
+  if (first == SHRINCS_STATELESS)
+    return SHRINCS_STATELESS_SIGNATURE_LEN;
+  size_t depth = SHRINCS_STATELESS - first;
+  size_t index_bits =
+      depth < SHRINCS_LEAF_INDEX_MAX_BITS ? depth : SHRINCS_LEAF_INDEX_MAX_BITS;
+  return 1 + SHRINCS_NODE_LEN + (index_bits + 7) / 8 +
+         SHRINCS_WOTS_C_SIGNATURE_LEN + depth * SHRINCS_NODE_LEN;
+}
+
+/* One more byte is a hash type, never SIGHASH_DEFAULT (0x00) */
+static void write_shrincs_signature(writer_t *w, bip377_bytes signature) {
+  if (signature.len == 0) {
+    fail(w, BIP377_ERR_SHRINCS_SIGNATURE_LENGTH);
+    return;
+  }
+  if (!signature.ptr) {
+    fail(w, BIP377_ERR_NULL_POINTER);
+    return;
+  }
+  size_t len = bip377_shrincs_signature_len(signature.ptr[0]);
+  if (signature.len != len &&
+      !(signature.len == len + 1 && signature.ptr[len] != 0x00)) {
+    fail(w, BIP377_ERR_SHRINCS_SIGNATURE_LENGTH);
+    return;
+  }
+  write_bytes(w, signature);
+}
+
 static void write_musig_key(writer_t *w, const uint8_t *participant,
                             const uint8_t *aggregate, uint8_t has_leaf_hash,
                             const uint8_t *leaf_hash) {
@@ -271,6 +312,11 @@ static void write_signature_fields(writer_t *w, const bip377_signature *s) {
     write_sp_scope(w, v->sp_dleq_proof.global, s->input_index,
                    v->sp_dleq_proof.scan_key);
     write_raw(w, v->sp_dleq_proof.proof, BIP377_DLEQ_PROOF_LEN);
+    break;
+  case BIP377_SIGNATURE_SHRINCS:
+    write_raw(w, v->shrincs.key, BIP377_SHRINCS_KEY_LEN);
+    write_raw(w, v->shrincs.tap_leaf_hash, BIP377_TAP_LEAF_HASH_LEN);
+    write_shrincs_signature(w, v->shrincs.signature);
     break;
   default:
     if (!v->opaque.ptr && v->opaque.len) {
@@ -390,6 +436,21 @@ static void write_nonces_prepared(writer_t *w,
     write_raw(w, n->nonces.ptr[i].bytes, BIP377_MUSIG_PUB_NONCE_LEN);
 }
 
+static void write_shrincs_keys_issued(writer_t *w,
+                                      const bip377_shrincs_keys_issued *k) {
+  if (k->keys.len == 0) {
+    fail(w, BIP377_ERR_EMPTY_SHRINCS_KEYS);
+    return;
+  }
+  if (!k->keys.ptr) {
+    fail(w, BIP377_ERR_NULL_POINTER);
+    return;
+  }
+  write_compact(w, k->keys.len);
+  for (size_t i = 0; i < k->keys.len; i++)
+    write_raw(w, k->keys.ptr[i].bytes, BIP377_SHRINCS_KEY_LEN);
+}
+
 static void write_error(writer_t *w, const bip377_response *r) {
   static const uint8_t unreadable_id[BIP377_REQUEST_ID_LEN] = {0};
   const bip377_error_body *e = &r->body.error;
@@ -423,7 +484,7 @@ static void write_response(writer_t *w, const bip377_response *r) {
   }
 
   write_raw(w, BIP377_MAGIC, BIP377_MAGIC_LEN);
-  write_u8(w, BIP377_VERSION);
+  write_u8(w, BIP377_VERSION_1);
   write_u8(w, r->message_type | BIP377_DIRECTION_RESPONSE |
                   (r->is_error ? BIP377_STATUS_ERROR : 0));
   write_raw(w, r->id, sizeof(r->id));
@@ -451,8 +512,11 @@ static void write_response(writer_t *w, const bip377_response *r) {
   case BIP377_MESSAGE_NONCE_PREPARATION:
     write_nonces_prepared(w, &r->body.nonces_prepared);
     break;
-  default: /* BIP377_MESSAGE_UNREGISTER_DESCRIPTOR */
+  case BIP377_MESSAGE_UNREGISTER_DESCRIPTOR:
     write_alias(w, r->body.unregistered.descriptor_alias);
+    break;
+  default: /* BIP377_MESSAGE_SHRINCS_KEY_ISSUANCE */
+    write_shrincs_keys_issued(w, &r->body.shrincs_keys_issued);
     break;
   }
 }

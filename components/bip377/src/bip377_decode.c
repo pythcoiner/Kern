@@ -313,7 +313,38 @@ static int read_register_descriptor(reader_t *r, arena_t *a,
   return read_optional_descriptor_body(r, a, &out->descriptor);
 }
 
-static int read_verify_address(reader_t *r, arena_t *a,
+static int read_shrincs_key_entry(reader_t *r, arena_t *a,
+                                  bip377_shrincs_key_entry *out) {
+  TRY(read_array(r, out->fingerprint, sizeof(out->fingerprint)));
+  TRY(read_path(r, a, &out->derivation_path));
+  return read_array(r, out->key, sizeof(out->key));
+}
+
+/* A present vector always gets a non-NULL ptr, an empty one included. */
+static int read_optional_shrincs_keys(reader_t *r, arena_t *a,
+                                      bip377_shrincs_key_entry_list *out) {
+  bool present;
+  TRY(read_presence(r, &present));
+  out->ptr = NULL;
+  out->len = 0;
+  if (!present)
+    return BIP377_OK;
+  size_t count;
+  TRY(read_count(r, &count));
+  void *mem;
+  TRY(arena_array(a, count ? count : 1, sizeof(bip377_shrincs_key_entry),
+                  &mem));
+  bip377_shrincs_key_entry *entries = mem;
+  for (size_t i = 0; i < count; i++) {
+    bip377_shrincs_key_entry scratch;
+    TRY(read_shrincs_key_entry(r, a, entries ? &entries[i] : &scratch));
+  }
+  out->ptr = entries;
+  out->len = count;
+  return BIP377_OK;
+}
+
+static int read_verify_address(reader_t *r, arena_t *a, uint8_t version,
                                bip377_verify_address *out) {
   TRY(read_alias(r, a, &out->descriptor_alias));
   TRY(read_path(r, a, &out->derivation_path));
@@ -323,7 +354,12 @@ static int read_verify_address(reader_t *r, arena_t *a,
   if (has_address)
     TRY(read_string(r, a, SIZE_MAX, &out->address));
   TRY(read_optional_descriptor_body(r, a, &out->descriptor));
-  return read_optional_bytes(r, a, &out->proof);
+  TRY(read_optional_bytes(r, a, &out->proof));
+  out->shrincs_keys.ptr = NULL;
+  out->shrincs_keys.len = 0;
+  if (version < BIP377_VERSION_2)
+    return BIP377_OK;
+  return read_optional_shrincs_keys(r, a, &out->shrincs_keys);
 }
 
 static int read_descriptor(reader_t *r, arena_t *a, bip377_descriptor *out) {
@@ -362,6 +398,21 @@ static int read_sign(reader_t *r, arena_t *a, bip377_sign *out) {
   return read_bool(r, &out->accept_trimmed);
 }
 
+static int read_optional_descriptor(reader_t *r, arena_t *a,
+                                    const bip377_descriptor **out) {
+  bool present;
+  TRY(read_presence(r, &present));
+  *out = NULL;
+  if (!present)
+    return BIP377_OK;
+  void *mem;
+  TRY(arena_alloc(a, sizeof(bip377_descriptor), true, &mem));
+  bip377_descriptor scratch;
+  TRY(read_descriptor(r, a, mem ? mem : &scratch));
+  *out = mem;
+  return BIP377_OK;
+}
+
 static int read_optional_session(reader_t *r, uint8_t *has, uint8_t *out,
                                  size_t len) {
   bool present;
@@ -377,17 +428,7 @@ static int read_prepare_nonces(reader_t *r, arena_t *a,
   TRY(read_optional_session(r, &out->has_session_ref, out->session_ref,
                             sizeof(out->session_ref)));
 
-  bool has_descriptor;
-  TRY(read_presence(r, &has_descriptor));
-  out->descriptor = NULL;
-  if (has_descriptor) {
-    void *mem;
-    TRY(arena_alloc(a, sizeof(bip377_descriptor), true, &mem));
-    bip377_descriptor scratch;
-    TRY(read_descriptor(r, a, mem ? mem : &scratch));
-    out->descriptor = mem;
-  }
-
+  TRY(read_optional_descriptor(r, a, &out->descriptor));
   TRY(read_u32_be(r, &out->max_inputs));
   TRY(read_path(r, a, &out->derivation_path));
   TRY(read_u32_be(r, &out->start));
@@ -404,6 +445,24 @@ static int read_prepare_nonces(reader_t *r, arena_t *a,
     return BIP377_ERR_ZERO_MAX_INPUTS;
   if (out->has_end && out->start > out->end)
     return BIP377_ERR_REVERSED_EXPRESSION_RANGE;
+  return BIP377_OK;
+}
+
+static int read_issue_shrincs_keys(reader_t *r, arena_t *a,
+                                   bip377_issue_shrincs_keys *out) {
+  TRY(read_optional_descriptor(r, a, &out->descriptor));
+  TRY(read_path(r, a, &out->derivation_path));
+  TRY(read_u32_be(r, &out->leg));
+  TRY(read_u32_be(r, &out->start));
+  bool has_end;
+  TRY(read_presence(r, &has_end));
+  out->has_end = has_end;
+  out->end = 0;
+  if (has_end)
+    TRY(read_u32_be(r, &out->end));
+
+  if (out->has_end && out->start > out->end)
+    return BIP377_ERR_REVERSED_CHILD_RANGE;
   return BIP377_OK;
 }
 
@@ -446,7 +505,8 @@ static int read_request(reader_t *r, arena_t *a, const bip377_request **out) {
     TRY(read_register_descriptor(r, a, &request->body.register_descriptor));
     break;
   case BIP377_MESSAGE_ADDRESS_VERIFICATION:
-    TRY(read_verify_address(r, a, &request->body.verify_address));
+    TRY(read_verify_address(r, a, request->version,
+                            &request->body.verify_address));
     break;
   case BIP377_MESSAGE_SIGNING:
     TRY(read_sign(r, a, &request->body.sign));
@@ -457,6 +517,9 @@ static int read_request(reader_t *r, arena_t *a, const bip377_request **out) {
   case BIP377_MESSAGE_UNREGISTER_DESCRIPTOR:
     TRY(read_alias(r, a,
                    &request->body.unregister_descriptor.descriptor_alias));
+    break;
+  case BIP377_MESSAGE_SHRINCS_KEY_ISSUANCE:
+    TRY(read_issue_shrincs_keys(r, a, &request->body.issue_shrincs_keys));
     break;
   default:
     return BIP377_ERR_UNREADABLE_REQUEST_TYPE;

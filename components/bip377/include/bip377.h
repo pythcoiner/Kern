@@ -22,7 +22,8 @@ extern "C" {
 
 #define BIP377_MAGIC "BIP377"
 #define BIP377_MAGIC_LEN 6
-#define BIP377_VERSION 1
+#define BIP377_VERSION_1 1
+#define BIP377_VERSION_2 2 /* appends SHRINCS_KEYS to Address Verification */
 #define BIP377_REQUEST_ID_LEN 2
 /* MAGIC, VERSION, MSG_TYPE, REQUEST_ID */
 #define BIP377_HEADER_LEN (BIP377_MAGIC_LEN + 2 + BIP377_REQUEST_ID_LEN)
@@ -41,6 +42,7 @@ extern "C" {
 #define BIP377_DLEQ_PROOF_LEN 64
 #define BIP377_SCHNORR_SIGNATURE_LEN 64 /* 65 with a sighash type byte */
 #define BIP377_ECDSA_SIGNATURE_MAX_LEN 73
+#define BIP377_SHRINCS_KEY_LEN 48
 
 /* No field is declared as one of these enum types: the wire fields are one
  * byte while a C enum's size is implementation-defined. The enums name the
@@ -55,7 +57,8 @@ enum bip377_message_type {
   BIP377_MESSAGE_ADDRESS_VERIFICATION = 0x04,
   BIP377_MESSAGE_SIGNING = 0x05,
   BIP377_MESSAGE_NONCE_PREPARATION = 0x06,
-  BIP377_MESSAGE_UNREGISTER_DESCRIPTOR = 0x07
+  BIP377_MESSAGE_UNREGISTER_DESCRIPTOR = 0x07,
+  BIP377_MESSAGE_SHRINCS_KEY_ISSUANCE = 0x08
 };
 
 enum bip377_capability {
@@ -67,7 +70,9 @@ enum bip377_capability {
   BIP377_CAPABILITY_SILENT_PAYMENT_ACCOUNTS = 1u << 5,
   BIP377_CAPABILITY_UNREGISTER_DESCRIPTOR = 1u << 6,
   BIP377_CAPABILITY_MUSIG2 = 1u << 7,
-  BIP377_CAPABILITY_NONCE_CACHE = 1u << 8
+  BIP377_CAPABILITY_NONCE_CACHE = 1u << 8,
+  BIP377_CAPABILITY_P2MR = 1u << 9,
+  BIP377_CAPABILITY_SHRINCS = 1u << 10 /* needs BIP377_CAPABILITY_P2MR too */
 };
 
 /* Open: any other value is a newer state, which a reader counts as not
@@ -105,7 +110,8 @@ enum bip377_signature_kind {
   BIP377_SIGNATURE_MUSIG_PUB_NONCE = 0x04,
   BIP377_SIGNATURE_MUSIG_PARTIAL_SIG = 0x05,
   BIP377_SIGNATURE_SP_ECDH_SHARE = 0x06,
-  BIP377_SIGNATURE_SP_DLEQ_PROOF = 0x07
+  BIP377_SIGNATURE_SP_DLEQ_PROOF = 0x07,
+  BIP377_SIGNATURE_SHRINCS = 0x08
 };
 
 /* Open: any other channel is a newer pre-release. Only the stable channel
@@ -199,7 +205,10 @@ enum bip377_status {
   BIP377_ERR_SESSION_REF_WITHOUT_ID = 509,
   BIP377_ERR_UNREADABLE_REQUEST_ID = 510,
   BIP377_ERR_NUMBERED_STABLE_RELEASE = 511,
-  BIP377_ERR_ECDSA_SIGNATURE_LENGTH = 512
+  BIP377_ERR_ECDSA_SIGNATURE_LENGTH = 512,
+  BIP377_ERR_REVERSED_CHILD_RANGE = 513,
+  BIP377_ERR_EMPTY_SHRINCS_KEYS = 514,
+  BIP377_ERR_SHRINCS_SIGNATURE_LENGTH = 515
 };
 
 /* A run of bytes. A NULL ptr means the field is absent, which is distinct from
@@ -305,12 +314,37 @@ typedef struct {
 } bip377_prepare_nonces;
 
 typedef struct {
+  uint8_t fingerprint[BIP377_FINGERPRINT_LEN];
+  bip377_path derivation_path; /* from the master key, ending with the leg and
+                                  the child index */
+  uint8_t key[BIP377_SHRINCS_KEY_LEN];
+} bip377_shrincs_key_entry;
+
+typedef struct {
+  const bip377_shrincs_key_entry *ptr;
+  size_t len;
+} bip377_shrincs_key_entry_list;
+
+typedef struct {
   const char *descriptor_alias;
   bip377_path derivation_path;              /* under the descriptor */
   const char *address;                      /* NULL when absent */
   const bip377_descriptor_body *descriptor; /* NULL when absent */
   bip377_bytes proof;                       /* ptr NULL when absent */
+  /* ptr NULL when absent, always in a message of VERSION 1 */
+  bip377_shrincs_key_entry_list shrincs_keys;
 } bip377_verify_address;
+
+/* Child indexes start..end, start <= end; start alone without end. The key of
+ * child index i is the SHRINCS key at derivation_path / leg / i. */
+typedef struct {
+  const bip377_descriptor *descriptor; /* NULL when absent */
+  bip377_path derivation_path;         /* the key origin, from the master key */
+  uint32_t leg;
+  uint32_t start;
+  uint8_t has_end; /* 0 or 1 */
+  uint32_t end;
+} bip377_issue_shrincs_keys;
 
 typedef struct {
   bip377_descriptor_list descriptors;
@@ -327,6 +361,7 @@ typedef union {
   bip377_sign sign;
   bip377_prepare_nonces prepare_nonces;
   bip377_unregister_descriptor unregister_descriptor;
+  bip377_issue_shrincs_keys issue_shrincs_keys;
 } bip377_request_body;
 
 typedef struct {
@@ -430,6 +465,14 @@ typedef struct {
   uint8_t proof[BIP377_DLEQ_PROOF_LEN]; /* BIP-374 */
 } bip377_sp_dleq_proof;
 
+/* signature: the length its first byte sets, then a hash type byte other than
+ * 0x00 or none */
+typedef struct {
+  uint8_t key[BIP377_SHRINCS_KEY_LEN];
+  uint8_t tap_leaf_hash[BIP377_TAP_LEAF_HASH_LEN]; /* of the P2MR leaf */
+  bip377_bytes signature;
+} bip377_shrincs_signature;
+
 typedef union {
   bip377_ecdsa ecdsa;
   bip377_tap_key tap_key;
@@ -438,6 +481,7 @@ typedef union {
   bip377_musig_partial_sig musig_partial_sig;
   bip377_sp_ecdh_share sp_ecdh_share;
   bip377_sp_dleq_proof sp_dleq_proof;
+  bip377_shrincs_signature shrincs;
   bip377_bytes opaque; /* KIND_FIELDS of a kind this version does not define */
 } bip377_signature_value;
 
@@ -484,6 +528,20 @@ typedef struct {
 } bip377_nonces_prepared;
 
 typedef struct {
+  uint8_t bytes[BIP377_SHRINCS_KEY_LEN];
+} bip377_shrincs_key;
+
+typedef struct {
+  const bip377_shrincs_key *ptr;
+  size_t len;
+} bip377_shrincs_key_list;
+
+/* keys: at j the key of child index start + j of the request, at least one */
+typedef struct {
+  bip377_shrincs_key_list keys;
+} bip377_shrincs_keys_issued;
+
+typedef struct {
   uint8_t error; /* BIP377_RESPONSE_ERROR_* */
   const char *message;
 } bip377_error_body;
@@ -495,6 +553,7 @@ typedef union {
   bip377_signed signed_body;
   bip377_nonces_prepared nonces_prepared;
   bip377_unregistered unregistered;
+  bip377_shrincs_keys_issued shrincs_keys_issued;
   bip377_info info;
   bip377_error_body error;
 } bip377_response_body;
@@ -521,15 +580,16 @@ bool bip377_request_header(const uint8_t *msg, size_t len, bip377_header *out);
  * whenever it is well formed. With `mem` NULL the call only measures: it
  * validates the message, writes *mem_needed and leaves *out alone.
  *
- * Bytes after the last field this version knows are ignored, and a message of
- * a later VERSION decodes as this one. */
+ * Bytes after the last field VERSION 2 knows are ignored, and a message of a
+ * later VERSION decodes as one of VERSION 2. In a message of VERSION 1, the
+ * fields VERSION 2 adds are absent and the bytes in their place ignored. */
 int bip377_request_decode(const uint8_t *msg, size_t len, void *mem,
                           size_t mem_len, size_t *mem_needed,
                           const bip377_request **out);
 
-/* Encodes a response into `out`. On BIP377_OK *written holds the length of the
- * message. With `out` NULL the call only measures: it validates the response
- * and writes *written. */
+/* Encodes a response into `out` as VERSION 1, which holds every response
+ * field. On BIP377_OK *written holds the length of the message. With `out`
+ * NULL the call only measures: it validates the response, writes *written. */
 int bip377_response_encode(const bip377_response *response, uint8_t *out,
                            size_t out_len, size_t *written);
 
