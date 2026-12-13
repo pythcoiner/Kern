@@ -44,6 +44,11 @@ components/bip377/src/*.o
 components/bip377/src/libbip377.a
 components/bip377/test/test_vectors
 components/bip377/test/test_api
+components/shrincs/src/*.o
+components/shrincs/src/libshrincs.a
+components/shrincs/test/test_vectors
+components/shrincs/test/test_api
+components/shrincs/test/bench
 main/qr/test/test_parser
 main/qr/test/test_progress
 main/qr/test/test_yuv420
