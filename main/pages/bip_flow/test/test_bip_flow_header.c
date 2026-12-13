@@ -191,6 +191,89 @@ static void test_decode_error(void) {
                       0x00, BIP377_ERR_UNKNOWN_DESCRIPTOR_FORM, 0x02);
 }
 
+static void expect(const char *name, bool ok) {
+  TEST(name);
+  if (ok)
+    PASS();
+  else
+    FAIL("unexpected result");
+}
+
+/* bits 0 to 8 of the capabilities Kern always had, then P2MR (bit 9) and
+ * SHRINCS (bit 10) */
+static void test_capabilities(void) {
+  expect("capabilities: without a mnemonic, bits 0 to 9",
+         bip_flow_capabilities(false) == 0x3ff);
+  expect("capabilities: with a mnemonic, bits 0 to 10",
+         bip_flow_capabilities(true) == 0x7ff);
+}
+
+static void test_dispatch(void) {
+  const uint32_t with = bip_flow_capabilities(true);
+  const uint32_t without = bip_flow_capabilities(false);
+  const uint32_t mr_shrincs = WALLY_MS_IS_P2MR | WALLY_MS_IS_SHRINCS;
+  expect("dispatch: SHRINCS Key Issuance taken with a mnemonic",
+         bip_flow_takes_request(BIP377_MESSAGE_SHRINCS_KEY_ISSUANCE, with));
+  expect("dispatch: SHRINCS Key Issuance refused without a mnemonic",
+         !bip_flow_takes_request(BIP377_MESSAGE_SHRINCS_KEY_ISSUANCE, without));
+  expect("dispatch: Address Verification taken without a mnemonic",
+         bip_flow_takes_request(BIP377_MESSAGE_ADDRESS_VERIFICATION, without));
+  expect("dispatch: Address Verification v2 of an mr() with SHRINCS keys "
+         "taken with a mnemonic",
+         !bip_flow_needs_unadvertised(mr_shrincs, with));
+  expect("dispatch: an mr() with SHRINCS keys refused without a mnemonic",
+         bip_flow_needs_unadvertised(mr_shrincs, without));
+  expect("dispatch: an mr() of secp256k1 keys taken without a mnemonic",
+         !bip_flow_needs_unadvertised(WALLY_MS_IS_P2MR, without));
+}
+
+/* A PSBT_IN_SHRINCS_SIG of key 01 x 48 and leaf hash 07 x 32: a stateful
+ * signature of 548 bytes (first byte fe), then hash type 83 */
+static void test_shrincs_entry(void) {
+  uint8_t key[1 + 48 + 32], value[1 + 547 + 1];
+  key[0] = 0x26;
+  memset(key + 1, 0x01, 48);
+  memset(key + 49, 0x07, 32);
+  value[0] = 0xfe;
+  memset(value + 1, 0xab, 547);
+  value[548] = 0x83;
+  struct wally_map_item item = {.key = key,
+                                .key_len = sizeof(key),
+                                .value = value,
+                                .value_len = sizeof(value)};
+  bip377_signature sig;
+  expect("SIG_KIND 0x08: a PSBT_IN_SHRINCS_SIG of input 3 is an entry",
+         bip_flow_shrincs_entry(3, &item, &sig) && sig.kind == 0x08 &&
+             sig.input_index == 3);
+
+  /* KIND 0x02, one entry: INPUT_INDEX 3, SIG_KIND 0x08, 632 bytes of
+   * KIND_FIELDS: key, leaf hash, then the 549 bytes of the signature */
+  uint8_t expected[2 + 4 + 1 + 3 + 48 + 32 + 3 + 549] = {
+      0x02, 0x01, 0x00, 0x00, 0x00, 0x03, 0x08, 0xfd, 0x78, 0x02};
+  memcpy(expected + 10, key + 1, 80);
+  expected[90] = 0xfd;
+  expected[91] = 0x25;
+  expected[92] = 0x02;
+  memcpy(expected + 93, value, sizeof(value));
+  bip377_response response;
+  memset(&response, 0, sizeof(response));
+  response.message_type = BIP377_MESSAGE_SIGNING;
+  response.body.signed_body.kind = BIP377_SIGN_RESPONSE_SIGNATURES;
+  response.body.signed_body.value.signatures.ptr = &sig;
+  response.body.signed_body.value.signatures.len = 1;
+  uint8_t encoded[1024];
+  size_t encoded_len = 0;
+  expect("SIG_KIND 0x08: the Signing response ends with the entry",
+         bip377_response_encode(&response, encoded, sizeof(encoded),
+                                &encoded_len) == BIP377_OK &&
+             encoded_len >= sizeof(expected) &&
+             memcmp(encoded + encoded_len - sizeof(expected), expected,
+                    sizeof(expected)) == 0);
+  item.key_len--;
+  expect("SIG_KIND 0x08: a key of 1 + 79 bytes is no entry",
+         !bip_flow_shrincs_entry(3, &item, &sig));
+}
+
 int main(void) {
   printf("BIP flow request header tests\n");
   printf("=============================\n\n");
@@ -200,6 +283,9 @@ int main(void) {
   test_unregister_request();
   test_unregister_malformed();
   test_unregister_response();
+  test_capabilities();
+  test_dispatch();
+  test_shrincs_entry();
 
   printf("\nResults: %d failed\n", tests_failed);
   return tests_failed == 0 ? 0 : 1;

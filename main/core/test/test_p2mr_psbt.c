@@ -600,6 +600,21 @@ static void test_refusals(void) {
   wally_psbt_free(psbt);
 }
 
+static void test_trim(void) {
+  psbt_sign_result_t result;
+  struct wally_psbt *psbt = load(PSBT1_HEX);
+  (void)sign(psbt, &result);
+  const struct wally_map *unknowns = &psbt->inputs[0].unknowns;
+  check("trim: the signed PSBT1 trims", psbt_trim(psbt));
+  check("trim: the leaf, the SHRINCS derivation and signature are kept",
+        unknowns->num_items == 3 &&
+            find_type(unknowns, PSBT_IN_P2MR_LEAF_SCRIPT) &&
+            find_type(unknowns, PSBT_IN_SHRINCS_DERIVATION) &&
+            shrincs_sig(psbt, QA_00, LEAF_1) &&
+            psbt->inputs[0].taproot_leaf_signatures.num_items == 1);
+  wally_psbt_free(psbt);
+}
+
 int main(void) {
   char dir[] = "/tmp/kern_p2mr_psbt_XXXXXX";
   if (!mkdtemp(dir)) {
@@ -625,6 +640,7 @@ int main(void) {
   test_stateful();
   test_two_leaves();
   test_refusals();
+  test_trim();
 
   printf("\nResults: %d passed, %d failed\n", tests_run - tests_failed,
          tests_failed);

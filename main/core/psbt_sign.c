@@ -723,17 +723,49 @@ static bool input_has_key_hash(const struct wally_psbt_input *in) {
   return false;
 }
 
+static bool is_p2mr_input_field(const struct wally_map_item *item) {
+  return item->key_len && item->key[0] >= PSBT_IN_P2MR_LEAF_SCRIPT &&
+         item->key[0] <= PSBT_IN_SHRINCS_SIG;
+}
+
+/* The unknown fields are trimmed but for PSBT_IN_P2MR_LEAF_SCRIPT,
+ * PSBT_IN_SHRINCS_DERIVATION and PSBT_IN_SHRINCS_SIG, which finalizing a P2MR
+ * input takes */
+static bool trim_unknowns(struct wally_psbt *psbt) {
+  struct wally_map *kept = calloc(psbt->num_inputs + 1, sizeof(*kept));
+  bool ok = kept != NULL;
+  for (size_t i = 0; ok && i < psbt->num_inputs; i++) {
+    const struct wally_map *unknowns = &psbt->inputs[i].unknowns;
+    for (size_t j = 0; ok && j < unknowns->num_items; j++)
+      ok = !is_p2mr_input_field(&unknowns->items[j]) ||
+           wally_map_add(&kept[i], unknowns->items[j].key,
+                         unknowns->items[j].key_len, unknowns->items[j].value,
+                         unknowns->items[j].value_len) == WALLY_OK;
+  }
+  ok = ok && sp_psbt_trim_unknowns(psbt);
+  for (size_t i = 0; kept && i < psbt->num_inputs; i++) {
+    for (size_t j = 0; ok && j < kept[i].num_items; j++)
+      ok = wally_map_replace(&psbt->inputs[i].unknowns, kept[i].items[j].key,
+                             kept[i].items[j].key_len, kept[i].items[j].value,
+                             kept[i].items[j].value_len) == WALLY_OK;
+    wally_map_clear(&kept[i]);
+  }
+  free(kept);
+  return ok;
+}
+
 /* Trimmed in place of what only a signer needs and the coordinator still
  * holds: previous transactions, key origins, taproot internal keys, output
- * scripts and unknown fields. What a finalizer needs stays, so the result
- * finalizes on its own as well as combined with the PSBT that was sent: a
- * previous transaction that is the only record of the script and amount an
- * input spends, leaf scripts under a script-path signature, and key origins
- * beside a key hash, where a finalizer finds the public key it stands for.
- * The transaction stays in the version the PSBT came in: a v2 PSBT carries it
- * in its inputs and outputs, sequences and required locktimes included, and
- * its tx-modifiable flags as the signer rules left them. A silent payment
- * PSBT keeps its BIP375 fields among the unknown ones (sp_psbt.c). */
+ * scripts and unknown fields but a P2MR input's leaves and SHRINCS fields. What
+ * a finalizer needs stays, so the result finalizes on its own as well as
+ * combined with the PSBT that was sent: a previous transaction that is the only
+ * record of the script and amount an input spends, leaf scripts under a
+ * script-path signature, and key origins beside a key hash, where a finalizer
+ * finds the public key it stands for. The transaction stays in the version the
+ * PSBT came in: a v2 PSBT carries it in its inputs and outputs, sequences and
+ * required locktimes included, and its tx-modifiable flags as the signer rules
+ * left them. A silent payment PSBT keeps its BIP375 fields among the unknown
+ * ones (sp_psbt.c). */
 bool psbt_trim(struct wally_psbt *psbt) {
   if (!psbt)
     return false;
@@ -764,5 +796,5 @@ bool psbt_trim(struct wally_psbt *psbt) {
     wally_map_clear(&out->taproot_leaf_paths);
     wally_map_clear(&out->taproot_tree);
   }
-  return sp_psbt_trim_unknowns(psbt);
+  return trim_unknowns(psbt);
 }

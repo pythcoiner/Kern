@@ -44,20 +44,7 @@
 #include <wally_psbt.h>
 #include <wally_psbt_members.h>
 
-#define KERN_CAPABILITIES                                                      \
-  (BIP377_CAPABILITY_BIP380_DESCRIPTORS |                                      \
-   BIP377_CAPABILITY_BIP388_WALLET_POLICIES |                                  \
-   BIP377_CAPABILITY_MINISCRIPT_SEGWIT_V0 |                                    \
-   BIP377_CAPABILITY_MINISCRIPT_TAPROOT |                                      \
-   BIP377_CAPABILITY_SILENT_PAYMENT_SENDS |                                    \
-   BIP377_CAPABILITY_SILENT_PAYMENT_ACCOUNTS |                                 \
-   BIP377_CAPABILITY_UNREGISTER_DESCRIPTOR | BIP377_CAPABILITY_MUSIG2 |        \
-   BIP377_CAPABILITY_NONCE_CACHE)
-
-#define UNADVERTISED_MESSAGE "P2MR and SHRINCS are not supported yet"
-// What a SHRINCS key needs
-#define SHRINCS_CAPABILITIES                                                   \
-  (BIP377_CAPABILITY_P2MR | BIP377_CAPABILITY_SHRINCS)
+#define UNADVERTISED_MESSAGE "SHRINCS keys need a loaded mnemonic"
 
 // What a decoded request may take: its strings and byte fields are copies
 // of the message, so only a request built to exhaust memory goes past it
@@ -278,7 +265,7 @@ static void fill_device_fields(const char **vendor, const char **model,
   version->patch = (uint16_t)patch;
   version->channel = BIP377_RELEASE_STABLE;
   version->number = 0;
-  *capabilities = KERN_CAPABILITIES;
+  *capabilities = bip_flow_capabilities(key_is_loaded());
 }
 
 // Ready with a loaded seed, locked while an encrypted one waits on flash
@@ -589,19 +576,12 @@ static uint8_t request_descriptor_error(const bip377_descriptor_body *body) {
                         : BIP377_RESPONSE_ERROR_DESCRIPTOR_REGISTRATION_FAILED;
 }
 
-// A request naming `desc` needs these capabilities, which Kern does not
-// advertise yet, and gets ERROR 0x0E: P2MR for an mr() descriptor, SHRINCS too
-// for a SHRINCS key
+// A request naming `desc` needs a capability Kern does not advertise now
 static bool needs_unadvertised(const struct wally_descriptor *desc) {
   uint32_t features = 0;
-  uint32_t needed = 0;
-  if (wally_descriptor_get_features(desc, &features) != WALLY_OK)
-    return false;
-  if (features & WALLY_MS_IS_P2MR)
-    needed |= BIP377_CAPABILITY_P2MR;
-  if (features & WALLY_MS_IS_SHRINCS)
-    needed |= SHRINCS_CAPABILITIES;
-  return (needed & ~KERN_CAPABILITIES) != 0;
+  return wally_descriptor_get_features(desc, &features) == WALLY_OK &&
+         bip_flow_needs_unadvertised(features,
+                                     bip_flow_capabilities(key_is_loaded()));
 }
 
 // Same for a descriptor on the wallet network; the request fails on another
@@ -1548,6 +1528,16 @@ static bool collect_signatures(const struct wally_psbt *psbt,
       }
     }
 
+    for (size_t j = 0; j < input->unknowns.num_items; j++) {
+      bip377_signature sig;
+      if (bip_flow_shrincs_entry((uint32_t)input_index,
+                                 &input->unknowns.items[j], &sig) &&
+          !append_signature(&signatures, &len, &cap, &sig)) {
+        free_signature_list(signatures, len);
+        return false;
+      }
+    }
+
     if (!append_musig_entries(psbt, input_index, &input->musig2_pubnonces,
                               BIP377_SIGNATURE_MUSIG_PUB_NONCE, &signatures,
                               &len, &cap) ||
@@ -2081,7 +2071,8 @@ static void dispatch_request(void) {
     handle_unregister();
     break;
   case BIP377_MESSAGE_SHRINCS_KEY_ISSUANCE:
-    if ((KERN_CAPABILITIES & SHRINCS_CAPABILITIES) == SHRINCS_CAPABILITIES)
+    if (bip_flow_takes_request(BIP377_MESSAGE_SHRINCS_KEY_ISSUANCE,
+                               bip_flow_capabilities(key_is_loaded())))
       handle_issue_shrincs_keys();
     else
       show_error_response(BIP377_RESPONSE_ERROR_UNSUPPORTED_OPERATION,
