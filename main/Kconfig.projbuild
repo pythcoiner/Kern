@@ -102,6 +102,18 @@ menu "Kern Configuration"
             compressions so AES and SHA stay available to the rest of the
             device. At the default one hold is about 3.5 ms.
 
+    config KERN_SHRINCS_SELFTEST
+        bool "Check and time SHRINCS at boot"
+        default n
+        help
+            Checks SHRINCS key generation, stateful and stateless signing and
+            verification against known answers, then times each. Results
+            print prefixed SHRINCS.
+
+            Only the board tells how long a SHRINCS key generation or
+            signature takes. Development only; it adds several seconds to
+            boot.
+
     config KERN_SCAN_PROFILING
         bool "Log QR scanner pipeline timing once a second"
         default n

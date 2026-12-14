@@ -6,6 +6,7 @@
 #include "core/pbkdf2.h"
 #include "core/pin.h"
 #include "core/settings.h"
+#include "core/shrincs_selftest.h"
 #include "pages/session_lock.h"
 #include "ui/assets/kern_logo_lvgl.h"
 #include "ui/entropy_input.h"
@@ -49,6 +50,9 @@ void app_main(void) {
   // Before the display comes up, so the console is quiet and nothing else is
   // contending for the SHA and AES peripherals.
   pbkdf2_selftest();
+#endif
+#ifdef CONFIG_KERN_SHRINCS_SELFTEST
+  shrincs_selftest();
 #endif
 
   bsp_display_start();
