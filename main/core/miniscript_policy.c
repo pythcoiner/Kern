@@ -12,6 +12,9 @@
 #include <wally_core.h>
 #include <wally_descriptor.h>
 
+// The characters of a key's derivation suffix (/<0;1>/* etc)
+#define DERIVATION_CHARS "/0123456789h'*<;>"
+
 static bool is_hash_fragment(const char *base, const char *open_paren) {
   static const char *const names[] = {"sha256", "hash256", "ripemd160",
                                       "hash160"};
@@ -193,6 +196,39 @@ miniscript_policy_key_letters(const struct wally_descriptor *desc,
   return num_distinct;
 }
 
+// The end of the derivation suffix after a key text (/<0;1>/* etc)
+static const char *suffix_end(const char *s) {
+  while (*s && strchr(DERIVATION_CHARS, *s))
+    s++;
+  return s;
+}
+
+/* Each key expression of the canonical text: where it starts, where its key
+ * text ends and where its derivation suffix ends */
+typedef struct {
+  const char *start;
+  const char *key_end;
+  const char *end;
+} key_span_t;
+
+// Whether two expressions of the same key letter carry different suffixes,
+// so the letter alone would not tell them apart
+static bool letter_needs_suffix(const key_span_t *spans, const uint8_t *letters,
+                                uint32_t num_keys, uint8_t letter) {
+  const key_span_t *first = NULL;
+  for (uint32_t i = 0; i < num_keys; i++) {
+    if (letters[i] != letter)
+      continue;
+    size_t len = (size_t)(spans[i].end - spans[i].key_end);
+    if (!first)
+      first = &spans[i];
+    else if (len != (size_t)(first->end - first->key_end) ||
+             memcmp(spans[i].key_end, first->key_end, len) != 0)
+      return true;
+  }
+  return false;
+}
+
 char *miniscript_policy_string(const struct wally_descriptor *desc) {
   char *canon = NULL;
   if (wally_descriptor_canonicalize(desc, WALLY_MS_CANONICAL_NO_CHECKSUM,
@@ -207,15 +243,8 @@ char *miniscript_policy_string(const struct wally_descriptor *desc) {
     return NULL;
   }
 
-  // Replacements only shrink the string.
-  char *out = malloc(strlen(canon) + 1);
-  if (!out) {
-    wally_free_string(canon);
-    return NULL;
-  }
-
+  key_span_t spans[MINISCRIPT_POLICY_MAX_KEY_EXPRS];
   const char *src = canon;
-  char *dst = out;
   bool ok = true;
   for (uint32_t i = 0; i < num_keys && ok; i++) {
     const char *start = NULL;
@@ -231,24 +260,35 @@ char *miniscript_policy_string(const struct wally_descriptor *desc) {
                key_str) {
       end = find_key(src, key_str, &start);
     }
+    wally_free_string(key_str);
     if (!end) {
       ok = false;
     } else {
-      dst = copy_lower(dst, src, (size_t)(start - src));
-      *dst++ = (char)('A' + letters[i]);
-      // Skip the trailing derivation suffix (/<0;1>/* etc).
-      while (*end && strchr("/0123456789h'*<;>", *end))
-        end++;
-      src = end;
+      spans[i] = (key_span_t){start, end, suffix_end(end)};
+      src = spans[i].end;
     }
-    wally_free_string(key_str);
   }
 
-  if (ok) {
+  // Replacements only shrink the string.
+  char *out = ok ? malloc(strlen(canon) + 1) : NULL;
+  if (out) {
+    char *dst = out;
+    src = canon;
+    for (uint32_t i = 0; i < num_keys; i++) {
+      dst = copy_lower(dst, src, (size_t)(spans[i].start - src));
+      *dst++ = (char)('A' + letters[i]);
+      // A key used under several derivations keeps each one
+      if (letter_needs_suffix(spans, letters, num_keys, letters[i])) {
+        size_t len = (size_t)(spans[i].end - spans[i].key_end);
+        // A derived SHRINCS key writes its child path right after its origin
+        if (len && spans[i].key_end[0] != '/')
+          *dst++ = '/';
+        memcpy(dst, spans[i].key_end, len);
+        dst += len;
+      }
+      src = spans[i].end;
+    }
     *copy_lower(dst, src, strlen(src)) = '\0';
-  } else {
-    free(out);
-    out = NULL;
   }
   wally_free_string(canon);
   return out;
@@ -492,6 +532,23 @@ static bool node_to_lines(const ms_node_t *node, size_t max_width,
   return true;
 }
 
+// Where to cut `data` about `cut` characters in, never inside a key and its
+// derivation: before the key, or after it when the key starts the line and is
+// longer than it. Text outside the keys is lowercase, so a key is the only
+// uppercase letter.
+static size_t key_safe_cut(const char *data, size_t cut) {
+  if (!strchr(DERIVATION_CHARS, data[cut]))
+    return cut;
+  size_t p = cut;
+  while (p > 0 && strchr(DERIVATION_CHARS, data[p - 1]))
+    p--;
+  if (p == 0 || !isupper((unsigned char)data[p - 1]))
+    return cut;
+  if (p > 1)
+    return p - 1;
+  return (size_t)(suffix_end(data + p) - data);
+}
+
 static void break_line_into(lines_t *out, const char *line, size_t max_width) {
   size_t len = strlen(line);
   if (len <= max_width) {
@@ -505,11 +562,13 @@ static void break_line_into(lines_t *out, const char *line, size_t max_width) {
   const char *data = line + indent;
   size_t dlen = len - indent;
   while (dlen > chunk) {
-    lines_push(out, str_printf("%*s%.*s", (int)indent, "", (int)chunk, data));
-    data += chunk;
-    dlen -= chunk;
+    size_t cut = key_safe_cut(data, chunk);
+    lines_push(out, str_printf("%*s%.*s", (int)indent, "", (int)cut, data));
+    data += cut;
+    dlen -= cut;
   }
-  lines_push(out, str_printf("%*s%.*s", (int)indent, "", (int)dlen, data));
+  if (dlen)
+    lines_push(out, str_printf("%*s%.*s", (int)indent, "", (int)dlen, data));
 }
 
 char *miniscript_policy_indent(const char *expr, size_t max_line_width) {
@@ -694,11 +753,15 @@ static bool tokenize_line(const char *s, tokens_t *out) {
       continue;
     }
 
+    // A key letter, with the derivation it keeps when its key is used under
+    // several
     if (c >= 'A' && c <= 'Z' &&
-        (s[i + 1] == ')' || s[i + 1] == ',' || s[i + 1] == '\0')) {
-      if (!tokens_push(out, MS_TOKEN_KEY, s + i, 1))
+        (s[i + 1] == ')' || s[i + 1] == ',' || s[i + 1] == '\0' ||
+         s[i + 1] == '/')) {
+      size_t len = (size_t)(suffix_end(s + i + 1) - s) - i;
+      if (!tokens_push(out, MS_TOKEN_KEY, s + i, len))
         return false;
-      i++;
+      i += len;
       continue;
     }
 

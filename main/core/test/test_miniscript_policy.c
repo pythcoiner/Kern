@@ -209,7 +209,14 @@ static void test_policy_string(void) {
                       "wsh(or_d(pk([00000000/48'/0'/0'/2']" XPUB_84 "/0/*),"
                       "and_v(v:pkh([00000000/48'/0'/0'/2']" XPUB_84 "/2/*),"
                       "older(144))))",
-                      "wsh(or_d(pk(A),and_v(v:pkh(A),older(144))))");
+                      "wsh(or_d(pk(A/0/*),and_v(v:pkh(A/2/*),older(144))))");
+
+  check_policy_string(
+      "policy string: repeated key, multipath",
+      "wsh(or_d(pk([00000000/48'/0'/0'/2']" XPUB_84 "/<0;1>/*),"
+      "and_v(v:pkh([00000000/48'/0'/0'/2']" XPUB_84 "/<2;3>/*),"
+      "older(144))))",
+      "wsh(or_d(pk(A/<0;1>/*),and_v(v:pkh(A/<2;3>/*),older(144))))");
 }
 
 /* Only key letters may become KEY tokens, wherever the indenter breaks a
@@ -269,6 +276,12 @@ static void test_policy_case(void) {
                       tr_upper,
                       "tr(A,and_v(v:pk(B),hash160(" HASH160_LOWER ")))");
   check_key_tokens("view: tr keys only", tr_upper, "AB");
+
+  check_key_tokens("view: a key's derivation stays in its token",
+                   "wsh(or_d(pk([00000000/48'/0'/0'/2']" XPUB_84 "/<0;1>/*),"
+                   "and_v(v:pkh([00000000/48'/0'/0'/2']" XPUB_84 "/<2;3>/*),"
+                   "older(144))))",
+                   "A/<0;1>/*A/<2;3>/*");
 }
 
 #define XONLY_G                                                                \
@@ -302,15 +315,15 @@ static void test_thresh_combinator_child(void) {
   check_key_tokens("view: thresh keeps the keys under an or_b child",
                    "wsh(thresh(2,pk(" XPUB_84 "/0/*),a:pk(" XPUB_84 "/1/*),"
                    "a:or_b(pk(" XPUB_84 "/2/*),a:pk(" XPUB_84 "/3/*))))",
-                   "AAAA");
+                   "A/0/*A/1/*A/2/*A/3/*");
   check_key_tokens("view: thresh keeps the keys under an and_b child",
                    "wsh(thresh(1,pk(" XPUB_84 "/0/*),a:and_b(pk(" XPUB_84
                    "/1/*),a:pk(" XPUB_84 "/2/*))))",
-                   "AAA");
+                   "A/0/*A/1/*A/2/*");
 }
 
 /* A derived SHRINCS key is its origin: the same origin at another child path
- * is the same key. */
+ * is the same key, written with each child path. */
 static void test_policy_shrincs(void) {
   const char *mr =
       "mr({and_v(v:shrincs([73C5DA0A/87h/0h/0h/0]<0;1>/*),pk([00000000/86'/0'/"
@@ -319,8 +332,9 @@ static void test_policy_shrincs(void) {
       "111111111111111111111111111111111111111111111111111111111111111111111111"
       "111111111111111111111111)})";
   check_policy_string("policy string: SHRINCS keys by origin", mr,
-                      "mr({and_v(v:shrincs(A),pk(B)),multi_shrincs(1,A,C,D)})");
-  check_key_tokens("view: mr() keys only", mr, "ABACD");
+                      "mr({and_v(v:shrincs(A/<0;1>/*),pk(B)),"
+                      "multi_shrincs(1,A/<2;3>/*,C,D)})");
+  check_key_tokens("view: mr() keys only", mr, "A/<0;1>/*BA/<2;3>/*CD");
   TEST("indent: mr() and multi_shrincs");
   char *indented = miniscript_policy_indent(
       "mr({and_v(v:shrincs(A),pk(B)),multi_shrincs(1,A,C,D)})", 25);

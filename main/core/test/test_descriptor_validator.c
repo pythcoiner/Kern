@@ -1013,11 +1013,13 @@ static void test_key_cap(void) {
   check("only the 26-key descriptor registered", registry_count() == 1);
   registry_clear();
 
-  /* The cap counts keys, not the expressions that use them. */
+  /* The cap counts keys, not the expressions that use them; a key used at
+   * several paths shows each. */
   const char *reused = tr_multi_a_keys(buf, sizeof(buf), 30, true);
   check("three keys over 30 expressions accepted",
         run(reused) == VALIDATION_SUCCESS && info_seen.num_keys == 3 &&
-            strncmp(info_seen.policy, "tr(A,multi_a(1,B,C,C,", 21) == 0 &&
+            strncmp(info_seen.policy, "tr(A,multi_a(1,B,C/2/*,C/3/*,", 29) ==
+                0 &&
             strstr(info_seen.policy, "D") == NULL);
   check("info: a reused key is listed once",
         strcmp(info_seen.keys[2].fingerprint_hex, "DEADBEEF") == 0 &&

@@ -41,7 +41,9 @@ miniscript_policy_is_miniscript(const struct wally_descriptor *desc) {
 /* Canonical descriptor with each key expression (origin, xpub and child
  * path) replaced by its letter ID (see miniscript_policy_key_letters) and the
  * rest lowercased, so the letters are its only
- * uppercase characters. Returns a malloc'd string, e.g.
+ * uppercase characters. A key used under several derivations keeps each
+ * expression's derivation after its letter, its <0;1> branch and wildcard
+ * apart from its <2;3> one. Returns a malloc'd string, e.g.
  * "wsh(or_d(pk(A),and_v(v:pkh(B),older(65535))))", or NULL on failure. */
 KERN_WARN_UNUSED_RESULT char *
 miniscript_policy_string(const struct wally_descriptor *desc);
@@ -56,7 +58,7 @@ typedef enum {
   MS_TOKEN_TEXT,     // fragment names (pk, pkh, hashes), numbers
   MS_TOKEN_PLUMBING, // script wrappers (wsh), type prefixes (v:), parens
   MS_TOKEN_OPERATOR, // logic fragments: or_*, and_*, andor, thresh, multi...
-  MS_TOKEN_KEY,      // single-letter key ID
+  MS_TOKEN_KEY,      // key letter ID, with its derivation when it needs one
   MS_TOKEN_TIMELOCK, // full older(N) / after(N) fragment
   MS_TOKEN_NOTE,     // generated human-readable timelock annotation
 } ms_token_kind_t;
