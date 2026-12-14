@@ -481,6 +481,24 @@ static void test_change_tampered(void) {
   wally_psbt_free(psbt);
 }
 
+/* Before any signing generated it: QA's key is the one the review would
+ * generate, and once generated nothing is left */
+static void test_keys_to_generate(void) {
+  struct wally_psbt *psbt = load(PSBT1_HEX);
+  uint32_t path[KEY_MAX_DERIVATION_DEPTH];
+  size_t path_len = 0;
+  unsigned char key[SHRINCS_PUBKEY_LEN];
+  check("keys to generate: QA's, not yet generated",
+        !key_shrincs_public_key_cached(PATH_00, 6) &&
+            p2mr_psbt_shrincs_keys_to_generate(psbt, 0, path, &path_len) == 1 &&
+            path_len == 6 && memcmp(path, PATH_00, sizeof(PATH_00)) == 0);
+  check("keys to generate: none once QA's is generated",
+        key_get_shrincs_public_key(PATH_00, 6, key) &&
+            key_shrincs_public_key_cached(PATH_00, 6) &&
+            p2mr_psbt_shrincs_keys_to_generate(psbt, 0, NULL, NULL) == 0);
+  wally_psbt_free(psbt);
+}
+
 static void test_stateless_import(void) {
   psbt_sign_result_t result;
   struct wally_psbt *psbt = load(PSBT1_HEX);
@@ -632,6 +650,7 @@ int main(void) {
   }
   printf("=== p2mr_psbt tests ===\n\n");
 
+  test_keys_to_generate();
   test_sighash_vectors();
   test_field_vectors();
   test_claims();

@@ -472,6 +472,36 @@ static p2mr_psbt_result_t plan_key(const struct wally_psbt *psbt, size_t i,
   return P2MR_PSBT_OK;
 }
 
+size_t
+p2mr_psbt_shrincs_keys_to_generate(const struct wally_psbt *psbt, size_t i,
+                                   uint32_t path[KEY_MAX_DERIVATION_DEPTH],
+                                   size_t *path_len) {
+  unsigned char our_fp[BIP32_KEY_FINGERPRINT_LEN];
+  if (!psbt || i >= psbt->num_inputs || !key_get_fingerprint(our_fp))
+    return 0;
+  size_t count = 0;
+  const struct wally_map *unknowns = &psbt->inputs[i].unknowns;
+  for (size_t j = 0; j < unknowns->num_items; j++) {
+    const struct wally_map_item *item = &unknowns->items[j];
+    p2mr_shrincs_derivation_t derivation;
+    uint32_t full[KEY_MAX_DERIVATION_DEPTH];
+    if (item->key_len != 1 + P2MR_SHRINCS_KEY_LEN ||
+        item->key[0] != PSBT_IN_SHRINCS_DERIVATION ||
+        !p2mr_shrincs_derivation_parse(item->value, item->value_len,
+                                       &derivation) ||
+        memcmp(derivation.fingerprint, our_fp, sizeof(our_fp)) != 0 ||
+        !derivation_path(&derivation, full) ||
+        key_shrincs_public_key_cached(full, derivation.path_len))
+      continue;
+    if (!count && path && path_len) {
+      memcpy(path, full, derivation.path_len * sizeof(*full));
+      *path_len = derivation.path_len;
+    }
+    count++;
+  }
+  return count;
+}
+
 p2mr_psbt_result_t p2mr_psbt_plan_shrincs(const struct wally_psbt *psbt,
                                           size_t i, p2mr_shrincs_job_t **jobs,
                                           size_t *num_jobs) {

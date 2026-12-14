@@ -118,6 +118,10 @@ key_get_shrincs_seed(const uint32_t *path, size_t path_depth,
 KERN_WARN_UNUSED_RESULT bool
 key_get_shrincs_public_key(const uint32_t *path, size_t path_depth,
                            unsigned char pubkey_out[SHRINCS_PUBKEY_LEN]);
+/* Whether key_get_shrincs_public_key() gives the key at `path` without a
+ * key generation */
+KERN_WARN_UNUSED_RESULT bool key_shrincs_public_key_cached(const uint32_t *path,
+                                                           size_t path_depth);
 /* The first 7 bytes of SHA-256("kern/shrincs/mnemonic" || BIP-39 entropy) of
  * the loaded mnemonic: one identity for every passphrase. False when no
  * mnemonic is loaded. */

@@ -81,6 +81,15 @@ typedef struct {
   bool stateful;
 } p2mr_shrincs_job_t;
 
+/* The SHRINCS keys of input `i` under our fingerprint that
+ * p2mr_psbt_plan_shrincs() would generate, not yet generated: how many, and
+ * the path of the first in `path` and `*path_len` when there is one. Lets a
+ * caller generate them one by one ahead of the plan, each a full SHRINCS key
+ * generation. */
+KERN_WARN_UNUSED_RESULT size_t p2mr_psbt_shrincs_keys_to_generate(
+    const struct wally_psbt *psbt, size_t i,
+    uint32_t path[KEY_MAX_DERIVATION_DEPTH], size_t *path_len);
+
 /* Appends the SHRINCS signatures of claimed P2MR input `i` to `*jobs`, from
  * realloc(). Each key under our fingerprint is generated again and must be
  * the one the PSBT gives. */

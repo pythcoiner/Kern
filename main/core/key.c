@@ -545,6 +545,10 @@ static shrincs_pubkey_t *cached_shrincs_pubkey(const uint32_t *path,
   return NULL;
 }
 
+bool key_shrincs_public_key_cached(const uint32_t *path, size_t path_depth) {
+  return key_loaded && cached_shrincs_pubkey(path, path_depth) != NULL;
+}
+
 bool key_get_shrincs_public_key(const uint32_t *path, size_t path_depth,
                                 unsigned char pubkey_out[SHRINCS_PUBKEY_LEN]) {
   unsigned char seed[SHRINCS_SEED_LEN];
