@@ -83,6 +83,29 @@ static inline uint8_t bip_flow_decode_error(const bip377_header *header,
              : BIP377_RESPONSE_ERROR_MALFORMED_REQUEST;
 }
 
+// What a registration request finds under its alias
+typedef enum {
+  BIP_FLOW_ALIAS_FREE,       // nothing: register
+  BIP_FLOW_ALIAS_SESSION,    // this session's entry for the same descriptor:
+                             // register it again, which stores it
+  BIP_FLOW_ALIAS_REGISTERED, // a stored registration of the same descriptor or
+                             // account: answer that it is registered
+  BIP_FLOW_ALIAS_TAKEN,      // another descriptor or account: already
+                             // registered
+} bip_flow_alias_state_t;
+
+// The state of an alias holding a registration, stored or this session's,
+// when the request registers the descriptor or account it holds (`same`)
+// or another one. BIP-377 refuses an alias only when it holds another.
+static inline bip_flow_alias_state_t
+bip_flow_alias_state(bool held, bool stored, bool same) {
+  if (!held)
+    return BIP_FLOW_ALIAS_FREE;
+  if (!same)
+    return BIP_FLOW_ALIAS_TAKEN;
+  return stored ? BIP_FLOW_ALIAS_REGISTERED : BIP_FLOW_ALIAS_SESSION;
+}
+
 bool bip_flow_can_handle(const uint8_t *data, size_t len);
 // The error a failed registration answers with
 static inline uint8_t

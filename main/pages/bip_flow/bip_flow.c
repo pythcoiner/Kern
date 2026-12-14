@@ -689,8 +689,9 @@ register_validation_cb(const descriptor_validation_outcome_t *outcome,
 }
 
 // Registers `descriptor` under the request's alias, which `entry` already
-// holds when not NULL: a stored alias is taken, a session one may be
-// registered again with its own descriptor
+// holds when not NULL. An alias holding this descriptor is answered as
+// registered, or stored when only this session holds it; an alias holding
+// another descriptor or a silent payment account is taken.
 static void register_descriptor(const registry_entry_t *entry,
                                 const char *descriptor) {
   const char *alias = ctx.request->body.register_descriptor.descriptor_alias;
@@ -699,11 +700,19 @@ static void register_descriptor(const registry_entry_t *entry,
                           UNADVERTISED_MESSAGE);
     return;
   }
-  if ((entry && (entry->persisted ||
-                 !registry_entry_is_descriptor(entry, descriptor))) ||
-      registry_sp_alias_exists(alias)) {
+  bool sp_account = registry_sp_alias_exists(alias);
+  switch (bip_flow_alias_state(
+      entry || sp_account, sp_account || (entry && entry->persisted),
+      entry && registry_entry_is_descriptor(entry, descriptor))) {
+  case BIP_FLOW_ALIAS_TAKEN:
     show_alias_taken_error();
     return;
+  case BIP_FLOW_ALIAS_REGISTERED:
+    show_registered();
+    return;
+  case BIP_FLOW_ALIAS_FREE:
+  case BIP_FLOW_ALIAS_SESSION:
+    break;
   }
   if (strlen(alias) >= REGISTRY_ID_MAX_LEN) {
     show_register_refusal(BIP377_RESPONSE_ERROR_DESCRIPTOR_REGISTRATION_FAILED,
@@ -823,6 +832,12 @@ static uint8_t sp_account_error(sp_account_t account, const char **message) {
   }
 }
 
+// True when two accounts of our spend key have the same scan key: both ours
+// (NULL), or the same key not ours
+static bool sp_scan_key_same(const unsigned char *a, const unsigned char *b) {
+  return a == b || (a && b && memcmp(a, b, 32) == 0);
+}
+
 // True for an account of our spend key, else the error is answered
 static bool sp_account_ok(sp_account_t account) {
   const char *message = NULL;
@@ -863,9 +878,20 @@ static void register_sp_account(const bip377_register_descriptor *req) {
     show_register_refusal(error, message);
     return;
   }
-  if (registry_find_by_id(alias) || registry_sp_alias_exists(alias)) {
+  bool account_held = registry_sp_alias_exists(alias);
+  switch (bip_flow_alias_state(
+      account_held || registry_find_by_id(alias), true,
+      account_held && sp_scan_key_same(registry_sp_alias_scan_key(alias),
+                                       scan_key_not_ours(sp, account)))) {
+  case BIP_FLOW_ALIAS_TAKEN:
     show_alias_taken_error();
     return;
+  case BIP_FLOW_ALIAS_REGISTERED:
+    show_registered();
+    return;
+  case BIP_FLOW_ALIAS_FREE:
+  case BIP_FLOW_ALIAS_SESSION:
+    break;
   }
   if (strlen(alias) >= REGISTRY_ID_MAX_LEN) {
     show_register_refusal(BIP377_RESPONSE_ERROR_DESCRIPTOR_REGISTRATION_FAILED,

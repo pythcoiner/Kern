@@ -22,6 +22,16 @@ static void expect_error(descriptor_validation_result_t result,
   }
 }
 
+static void expect_alias(bool held, bool stored, bool same,
+                         bip_flow_alias_state_t expected, const char *name) {
+  TEST(name);
+  if (bip_flow_alias_state(held, stored, same) == expected) {
+    PASS();
+  } else {
+    FAIL("unexpected alias state");
+  }
+}
+
 int main(void) {
   printf("BIP flow register error tests\n");
   printf("=============================\n\n");
@@ -43,6 +53,17 @@ int main(void) {
   expect_error(VALIDATION_STORE_FAILED, 0x0B,
                "a descriptor that could not be stored answers internal device "
                "error");
+
+  expect_alias(false, false, false, BIP_FLOW_ALIAS_FREE,
+               "an alias holding nothing is free");
+  expect_alias(true, true, true, BIP_FLOW_ALIAS_REGISTERED,
+               "a stored alias holding the same descriptor is registered");
+  expect_alias(true, true, false, BIP_FLOW_ALIAS_TAKEN,
+               "a stored alias holding another descriptor is taken");
+  expect_alias(true, false, true, BIP_FLOW_ALIAS_SESSION,
+               "a session alias holding the same descriptor is stored");
+  expect_alias(true, false, false, BIP_FLOW_ALIAS_TAKEN,
+               "a session alias holding another descriptor is taken");
 
   printf("\nResults: %d failed\n", tests_failed);
   return tests_failed == 0 ? 0 : 1;
