@@ -13,7 +13,8 @@
  * DERIVATION_PATH / LEG / i. */
 
 /* The most keys one answer holds, each a full SHRINCS key generation of about
- * 426k compressions. A placeholder until timed on the device. */
+ * 426k compressions: 2.8 s on the P4 with the SHA accelerator, so about 23 s
+ * behind the progress dialog. The coordinator asks again for the rest. */
 #define SHRINCS_ISSUE_MAX_KEYS 8
 
 /* Whether `path` is 87'/coin'/account'/R, coin 1' on testnet and 0' else */

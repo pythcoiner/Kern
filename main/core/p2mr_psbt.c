@@ -6,6 +6,7 @@
 #include "descriptor_keys.h"
 #include "registry.h"
 #include "script_templates.h"
+#include "shrincs_accel.h"
 #include "shrincs_descriptor.h"
 #include "shrincs_state.h"
 #include <shrincs.h>
@@ -509,17 +510,24 @@ static bool shrincs_sign(const p2mr_shrincs_job_t *job,
   bool ok = false;
   if (!key_get_shrincs_seed(job->path, job->path_len, seed))
     return false;
+  /* The state and the randomness may use the crypto lock the accelerator
+   * holds: each is done before the accelerator is taken */
   if (job->stateful &&
-      shrincs_state_reserve(job->path, job->path_len, &counter))
+      shrincs_state_reserve(job->path, job->path_len, &counter)) {
+    shrincs_accel_begin();
     ok = shrincs_sign_stateful(seed, job->key, counter, msg, ctx, ctx_len, sig,
                                SHRINCS_SIG_LEN_MAX, sig_len) == SHRINCS_OK &&
          shrincs_verify(job->key, msg, ctx, ctx_len, sig, *sig_len);
+    shrincs_accel_end();
+  }
   if (!ok) {
     bool hedged = crypto_random_bytes(opt_rand, sizeof(opt_rand)) == CRYPTO_OK;
+    shrincs_accel_begin();
     ok = shrincs_sign_stateless(seed, job->key, hedged ? opt_rand : NULL, msg,
                                 ctx, ctx_len, sig, SHRINCS_SIG_LEN_MAX,
                                 sig_len) == SHRINCS_OK &&
          shrincs_verify(job->key, msg, ctx, ctx_len, sig, *sig_len);
+    shrincs_accel_end();
   }
   secure_memzero(seed, sizeof(seed));
   secure_memzero(opt_rand, sizeof(opt_rand));

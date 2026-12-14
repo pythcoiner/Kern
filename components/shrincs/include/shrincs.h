@@ -5,8 +5,9 @@
  * an unbalanced tree (UXMSS) of depth 255: 256 stateful signatures, counters 0
  * to 255. Verification accepts a stateful signature from a tree of any shape.
  *
- * The library never allocates and holds no state. The caller owns the state
- * counter: signing twice with the same counter lets anyone forge signatures.
+ * The library never allocates and holds no state but the compression
+ * shrincs_set_compress() sets. The caller owns the state counter: signing
+ * twice with the same counter lets anyone forge signatures.
  *
  * Every pointer argument must be valid, except where a comment says NULL is
  * accepted.
@@ -81,6 +82,15 @@ bool shrincs_verify(const uint8_t pubkey[SHRINCS_PUBKEY_LEN],
 
 /* The length of a signature whose first byte is `indicator`. */
 size_t shrincs_sig_len(uint8_t indicator);
+
+/* A SHA-256 compression: `state`, eight words in host order, updated with the
+ * 64-byte `block` */
+typedef void (*shrincs_compress_fn)(uint32_t state[8], const uint8_t block[64]);
+
+/* Hashes every block with `fn` from now on, such as a hardware accelerator,
+ * NULL going back to the portable compression. `fn` must compute exactly what
+ * SHA-256 does. Not thread-safe: set it around calls from one task. */
+void shrincs_set_compress(shrincs_compress_fn fn);
 
 #ifdef __cplusplus
 }

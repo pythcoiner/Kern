@@ -94,6 +94,30 @@ static void test_verify_malformed(const key_vector *k) {
   free(sig);
 }
 
+static unsigned long hook_calls;
+
+/* Not SHA-256: leaves the state as it is */
+static void identity_compress(uint32_t state[8], const uint8_t block[64]) {
+  (void)state;
+  (void)block;
+  hook_calls++;
+}
+
+/* Every block goes through the compression set, and NULL restores SHA-256 */
+static void test_compress_hook(const key_vector *k) {
+  uint8_t pubkey[SHRINCS_PUBKEY_LEN];
+  shrincs_set_compress(identity_compress);
+  shrincs_keygen(k->seed, pubkey);
+  shrincs_set_compress(NULL);
+  CHECK(hook_calls > 0);
+  CHECK(memcmp(pubkey, k->pubkey, sizeof(pubkey)) != 0);
+
+  unsigned long calls = hook_calls;
+  shrincs_keygen(k->seed, pubkey);
+  CHECK(hook_calls == calls);
+  CHECK(memcmp(pubkey, k->pubkey, sizeof(pubkey)) == 0);
+}
+
 int main(void) {
   vector_file *f = vectors_load();
   const key_vector *k = &f->keys[0];
@@ -105,6 +129,7 @@ int main(void) {
   test_measure(k);
   test_refusals(k);
   test_verify_malformed(k);
+  test_compress_hook(k);
   vectors_free(f);
 
   printf("test_api: %d failures\n", failures);

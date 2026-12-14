@@ -3,6 +3,7 @@
 #include "bip32_path.h"
 #include "kern_wally.h"
 #include "secure_memory.h"
+#include "shrincs_accel.h"
 #include "silent_payments.h"
 #include <esp_log.h>
 #include <stdint.h>
@@ -556,7 +557,9 @@ bool key_get_shrincs_public_key(const uint32_t *path, size_t path_depth,
   }
   if (!key_get_shrincs_seed(path, path_depth, seed))
     return false;
+  shrincs_accel_begin();
   shrincs_keygen(seed, pubkey_out);
+  shrincs_accel_end();
   secure_memzero(seed, sizeof(seed));
   if (path_depth <= KEY_MAX_DERIVATION_DEPTH) {
     shrincs_pubkey_t *slot = &shrincs_pubkeys[next_shrincs_pubkey];

@@ -26,7 +26,7 @@ static uint32_t rotr(uint32_t x, unsigned n) {
   return (x >> n) | (x << (32 - n));
 }
 
-void shrincs_sha256_compress(uint32_t state[8], const uint8_t block[64]) {
+static void portable_compress(uint32_t state[8], const uint8_t block[64]) {
   uint32_t w[64];
   for (int i = 0; i < 16; i++)
     w[i] = (uint32_t)block[4 * i] << 24 | (uint32_t)block[4 * i + 1] << 16 |
@@ -60,6 +60,16 @@ void shrincs_sha256_compress(uint32_t state[8], const uint8_t block[64]) {
   state[5] += f;
   state[6] += g;
   state[7] += h;
+}
+
+static shrincs_compress_fn compress = portable_compress;
+
+void shrincs_set_compress(shrincs_compress_fn fn) {
+  compress = fn ? fn : portable_compress;
+}
+
+void shrincs_sha256_compress(uint32_t state[8], const uint8_t block[64]) {
+  compress(state, block);
 #ifdef SHRINCS_COUNT_COMPRESSIONS
   shrincs_compressions++;
 #endif
